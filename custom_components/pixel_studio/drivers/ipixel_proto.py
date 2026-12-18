@@ -60,6 +60,16 @@ class DeviceInfo:
         return f"{self.width}x{self.height} (type {self.device_type})"
 
 
+# The screens advertise manufacturer data under company id 0x5254 ("RT"); its last
+# byte is the same device type as in the info answer (seen on 64x16 screens: ...0083).
+ADVERT_COMPANY = 0x5254
+
+
+def size_from_advert(manufacturer_data: dict[int, bytes] | None) -> tuple[int, int] | None:
+    data = (manufacturer_data or {}).get(ADVERT_COMPANY)
+    return SIZES.get(data[-1]) if data else None
+
+
 def info_request(now: datetime | None = None) -> bytes:
     """Ask for the device type; also sets the panel's clock."""
     now = now or datetime.now()

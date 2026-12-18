@@ -9,12 +9,14 @@ from homeassistant.core import HomeAssistant
 from .base import Driver, DriverError, Family, NotSupported
 from .fairy import FairyDriver
 from .ipixel import IPixelDriver
+from .joined import JoinedDriver
 from .tuya_panels import TuyaPanelsDriver
 
 DRIVERS: dict[str, type[Driver]] = {
     IPixelDriver.FAMILY.id: IPixelDriver,
     FairyDriver.FAMILY.id: FairyDriver,
     TuyaPanelsDriver.FAMILY.id: TuyaPanelsDriver,
+    JoinedDriver.FAMILY.id: JoinedDriver,
 }
 DEFAULT_DRIVER = IPixelDriver.FAMILY.id
 

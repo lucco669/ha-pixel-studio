@@ -7,7 +7,8 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak, async_discovered_service_info
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntry, ConfigEntryDisabler, ConfigFlow, ConfigFlowResult
+from homeassistant.helpers import config_validation as cv
 
 from .const import (
     CONF_ADDRESS,
@@ -24,12 +25,15 @@ from .const import (
     DOMAIN,
 )
 from .drivers import DRIVERS, Driver, DriverError, match
-from .drivers import tuya_link, tuya_panels, tuya_proto
+from .drivers import ipixel, ipixel_proto, joined, tuya_link, tuya_panels, tuya_proto
 
 MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 DEVICE_ID = re.compile(r"^[0-9A-Za-z]{10,32}$")
 AUTO = "auto"  # layout: every segment in one row, in chain order
 OTHER = "other"
+CONF_MEMBERS = "members"
+CONF_ARRANGEMENT = "arrangement"
+ARRANGEMENT_LABELS = {joined.ROW: "Side by side (first on the left)", joined.COLUMN: "Stacked (first on top)"}
 
 
 def bluetooth_drivers() -> dict[str, type[Driver]]:
@@ -56,6 +60,16 @@ def _owner(hass, address: str, family: str) -> str | None:
     return other_owner(hass, address, family)
 
 
+def _joined_holder(hass, address: str, skip: str | None = None) -> ConfigEntry | None:
+    from . import joined_holder  # noqa: PLC0415
+
+    return joined_holder(hass, address, skip)
+
+
+def _tail(address: str) -> str:
+    return address.replace(":", "")[-4:].upper()
+
+
 class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
@@ -65,6 +79,8 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         self._found: dict[str, tuple[BluetoothServiceInfoBleak, type[Driver]]] = {}
         self._lan: dict[str, dict[str, Any]] = {}
         self._tuya: dict[str, Any] = {}
+        self._screens: dict[str, dict[str, Any]] = {}
+        self._join: list[str] = []
 
     def _create(self, address: str, cls: type[Driver], name: str | None = None, **extra: Any) -> ConfigFlowResult:
         return self.async_create_entry(
@@ -77,6 +93,8 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         cls = driver_for(discovery_info)
         if cls is None:
             return self.async_abort(reason="not_supported")
+        if _joined_holder(self.hass, discovery_info.address):
+            return self.async_abort(reason="already_configured")
         owner = _owner(self.hass, discovery_info.address.upper(), cls.FAMILY.id)
         if owner:
             return self.async_abort(reason="in_use", description_placeholders={"owner": owner})
@@ -100,6 +118,8 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             cls = DRIVERS[user_input[CONF_DRIVER]]
             await self.async_set_unique_id(address, raise_on_progress=False)
             self._abort_if_unique_id_configured()
+            if _joined_holder(self.hass, address):
+                return self.async_abort(reason="already_configured")
             owner = _owner(self.hass, address, cls.FAMILY.id)
             if owner:
                 return self.async_abort(reason="in_use", description_placeholders={"owner": owner})
@@ -108,9 +128,11 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         self._found = {}
         for info in async_discovered_service_info(self.hass, connectable=True):
             cls = driver_for(info)
-            if cls and info.address.upper() not in configured:
+            if cls and info.address.upper() not in configured and not _joined_holder(self.hass, info.address):
                 self._found[info.address.upper()] = (info, cls)
         options = (["pick"] if self._found else []) + ["manual", "tuya"]
+        if len(self._joinable()) >= 2:
+            options.append("join")
         return self.async_show_menu(step_id="user", menu_options=options)
 
     async def async_step_pick(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -164,6 +186,107 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+    # ------------------------------------------------------------ joined screens
+    def _joinable(self) -> dict[str, dict[str, Any]]:
+        """iPixel screens that can be joined: heard now, or set up on their own (silent while connected)."""
+        screens: dict[str, dict[str, Any]] = {}
+        for e in self.hass.config_entries.async_entries(DOMAIN):
+            if (e.data.get(CONF_DRIVER) or ipixel.FAMILY.id) != ipixel.FAMILY.id or e.disabled_by is not None:
+                continue
+            address = str(e.data.get(CONF_ADDRESS, "")).upper()
+            size = (e.data.get(CONF_WIDTH), e.data.get(CONF_HEIGHT))
+            screens[address] = {"name": e.title, "size": size if all(size) else None, "entry": e.entry_id}
+        for info in async_discovered_service_info(self.hass, connectable=True):
+            address = info.address.upper()
+            if address in screens or driver_for(info) is not ipixel.IPixelDriver:
+                continue
+            screens[address] = {"name": info.name or address, "size": ipixel_proto.size_from_advert(info.manufacturer_data), "entry": None}
+        for address in list(screens):
+            if _joined_holder(self.hass, address) or _owner(self.hass, address, ipixel.FAMILY.id):
+                screens.pop(address)
+        self._screens = screens
+        return screens
+
+    def _screen_label(self, address: str) -> str:
+        s = self._screens.get(address) or {"name": address, "size": None, "entry": None}
+        size = f", {s['size'][0]}x{s['size'][1]}" if s.get("size") else ""
+        own = ", its own entry gets disabled" if s.get("entry") else ""
+        return f"{s['name']} ({address}{size}{own})"
+
+    async def async_step_join(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick the screens to show as one picture."""
+        screens = self._joinable()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            picked = [a for a in user_input.get(CONF_MEMBERS) or [] if a in screens]
+            if not 2 <= len(picked) <= joined.MAX_MEMBERS:
+                errors[CONF_MEMBERS] = "pick_screens"
+            else:
+                self._join = picked
+                return await self.async_step_join_order()
+        if len(screens) < 2:
+            return self.async_abort(reason="no_screens")
+        labels = {a: self._screen_label(a) for a in screens}
+        return self.async_show_form(
+            step_id="join",
+            data_schema=vol.Schema({vol.Required(CONF_MEMBERS, default=list(screens)[:2]): cv.multi_select(labels)}),
+            errors=errors,
+        )
+
+    async def async_step_join_order(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Side by side or stacked, and which screen comes first (also used to reconfigure)."""
+        reconfigure = self.source == SOURCE_RECONFIGURE
+        entry = self._get_reconfigure_entry() if reconfigure else None
+        errors: dict[str, str] = {}
+        n = len(self._join)
+        if user_input is not None:
+            order = [str(user_input[f"screen_{i + 1}"]).upper() for i in range(n)]
+            if len(set(order)) != n:
+                errors["base"] = "same_screen"
+            else:
+                return await self._save_joined(order, user_input[CONF_ARRANGEMENT], entry)
+        defaults = user_input or {}
+        arrangement = defaults.get(CONF_ARRANGEMENT) or (entry.data.get(CONF_ARRANGEMENT) if entry else joined.ROW)
+        labels = {a: self._screen_label(a) for a in self._join}
+        fields: dict[Any, Any] = {vol.Required(CONF_ARRANGEMENT, default=arrangement): vol.In(ARRANGEMENT_LABELS)}
+        for i, address in enumerate(self._join):
+            key = f"screen_{i + 1}"
+            fields[vol.Required(key, default=defaults.get(key, address))] = vol.In(labels)
+        return self.async_show_form(step_id="join_order", data_schema=vol.Schema(fields), errors=errors)
+
+    async def _save_joined(self, order: list[str], arrangement: str, entry: ConfigEntry | None) -> ConfigFlowResult:
+        known = {str(m["address"]).upper(): m for m in (entry.data.get(CONF_MEMBERS) or [])} if entry else {}
+        members: list[dict[str, Any]] = []
+        for address in order:
+            size = known.get(address, {}).get(CONF_WIDTH), known.get(address, {}).get(CONF_HEIGHT)
+            if not all(size):
+                size = (self._screens.get(address) or {}).get("size") or (None, None)
+            member: dict[str, Any] = {CONF_ADDRESS: address, CONF_DRIVER: ipixel.FAMILY.id}
+            if all(size):
+                member[CONF_WIDTH], member[CONF_HEIGHT] = int(size[0]), int(size[1])
+            members.append(member)
+        sizes = [(m.get(CONF_WIDTH) or ipixel.FAMILY.default_size[0], m.get(CONF_HEIGHT) or ipixel.FAMILY.default_size[1]) for m in members]
+        width, height, _ = joined.boxes(sizes, arrangement)
+        data = {
+            CONF_ADDRESS: joined.joined_address(order),
+            CONF_DRIVER: joined.FAMILY.id,
+            CONF_MEMBERS: members,
+            CONF_ARRANGEMENT: arrangement,
+            CONF_WIDTH: width,
+            CONF_HEIGHT: height,
+        }
+        if entry is not None:
+            return self.async_update_reload_and_abort(entry, data={**entry.data, **data})
+        await self.async_set_unique_id(data[CONF_ADDRESS], raise_on_progress=False)
+        self._abort_if_unique_id_configured()
+        # A screen takes one connection: its own entry steps aside for the joined one.
+        for address in order:
+            own = (self._screens.get(address) or {}).get("entry")
+            if own:
+                await self.hass.config_entries.async_set_disabled_by(own, ConfigEntryDisabler.USER)
+        title = f"{joined.FAMILY.title} {'+'.join(_tail(a) for a in order)}"
+        return self.async_create_entry(title=title, data=data)
 
     # ------------------------------------------------------------ Wi-Fi (Tuya)
     async def async_step_tuya(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -271,6 +394,10 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Wi-Fi devices: change the address, key or panel layout."""
         entry = self._get_reconfigure_entry()
+        if entry.data.get(CONF_DRIVER) == joined.FAMILY.id:
+            self._join = [str(m[CONF_ADDRESS]).upper() for m in entry.data.get(CONF_MEMBERS) or []]
+            self._screens = {a: {"name": a, "size": None, "entry": None} for a in self._join}
+            return await self.async_step_join_order()
         if entry.data.get(CONF_DRIVER) != tuya_panels.FAMILY.id:
             return self.async_abort(reason="not_reconfigurable")
         errors: dict[str, str] = {}

@@ -129,7 +129,11 @@ export class DevicesTab extends Tab {
             const [label, cls] = STATUS[x.status] || STATUS.unknown;
             const owner = x.status === "in_use" || x.status === "other" ? (x.owner ? ` (${esc(x.owner)})` : "") : "";
             const fam = x.family_name ? `${esc(x.family_name)}${x.app && x.app !== "various" && x.app !== "varies" ? ` · app: ${esc(x.app)}` : ""}` : x.uuids?.length ? `services ${x.uuids.map((u) => esc(u.slice(4, 8))).join(", ")}` : "";
-            const heard = x.transport === "wifi"
+            const heard = x.transport === "group"
+              ? x.link?.connected
+                ? `<span>all screens connected</span>`
+                : `<span class="sub">not all screens connected${x.link?.error ? ` (${esc(x.link.error)})` : ""}</span>`
+              : x.transport === "wifi"
               ? x.link?.connected
                 ? `<span>connected over ${esc(x.link.source || "Wi-Fi")}</span>`
                 : `<span class="sub">not connected${x.link?.error ? ` (${esc(x.link.error)})` : ""}</span>`
@@ -144,9 +148,9 @@ export class DevicesTab extends Tab {
             const btns = [];
             if (admin && x.status === "supported") btns.push(`<button class="act" data-op="add" data-addr="${esc(x.address)}" ${busy ? "disabled" : ""}><ha-icon icon="mdi:plus"></ha-icon>Add</button>`);
             if (admin && (x.status === "supported" || x.status === "added")) btns.push(`<button class="sec" data-op="blink" data-addr="${esc(x.address)}" ${busy ? "disabled" : ""} title="Flash it so you can find it"><ha-icon icon="mdi:flash-outline"></ha-icon>Blink</button>`);
-            if (x.status === "added") btns.push(`<button class="sec" data-op="open" data-addr="${esc(x.address)}"><ha-icon icon="mdi:arrow-right"></ha-icon>Open</button>`);
+            if (x.status === "added" && !x.part_of) btns.push(`<button class="sec" data-op="open" data-addr="${esc(x.address)}"><ha-icon icon="mdi:arrow-right"></ha-icon>Open</button>`);
             return `<div class="dv-dev"><div><span class="nm">${esc(x.name || "(no name)")}</span><span class="badge ${cls}">${label}${owner}</span>
-                <div class="sub">${fam ? fam + " · " : ""}${esc(x.address)}${x.connectable ? "" : " · not connectable"}</div></div>
+                <div class="sub">${fam ? fam + " · " : ""}${esc(x.address)}${x.connectable ? "" : " · not connectable"}${x.part_of ? ` · part of ${esc(x.part_of)}` : ""}</div></div>
               <div class="btns">${btns.join("")}</div><div class="heard">${heard}</div>${
                 x.status === "in_use" ? `<div class="sub" style="grid-column:1 / -1">To move it to Pixel Studio, disable its ${esc(x.owner)} entry in Settings, Devices &amp; services; it then shows Add here.</div>` : ""
               }</div>`;

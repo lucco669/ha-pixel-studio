@@ -43,7 +43,7 @@ FAMILY = Family(
     sizes=("16x16", "32x32", "64x64", "32x16", "64x16", "96x16", "64x20", "128x16", "128x32", "144x16", "192x16"),
     default_size=(32, 32),
     title="Pixel panel",
-    note="Pixel panels, signs and glasses sold with the iPixel Color app. Size is read from the panel.",
+    note="Pixel panels, signs and glasses sold with the iPixel Color app (also Action's B.K. Light LED fun screen, 64x16). Size is read from the panel.",
 )
 
 
