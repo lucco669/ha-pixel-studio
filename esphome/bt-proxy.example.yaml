@@ -1,0 +1,55 @@
+# Bluetooth proxy for the Pixel Studio LED panel.
+# Any plain ESP32 (or C3/S3) placed within a few metres of the panel.
+# Flash once over USB: `esphome run bt-proxy.example.yaml`, or paste into the
+# ESPHome Builder add-on. secrets.yaml needs api_key and ap_password.
+# Wi-Fi: join the "Pixel-BT-proxy" hotspot after flashing and pick the network,
+# or set it over USB at web.esphome.io (Improv serial).
+substitutions:
+  name: pixel-bt-proxy
+  friendly_name: Pixel BT proxy
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  framework:
+    type: esp-idf          # esp-idf leaves more memory for Bluetooth connections
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG   # logs on the board's native USB port
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  power_save_mode: none    # keep the radio awake: Bluetooth and Wi-Fi share it
+  ap:
+    ssid: Pixel-BT-proxy
+    password: !secret ap_password
+
+captive_portal:
+improv_serial:
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true           # the panel only says its name (LED_BLE_...) in scan replies
+    # Listen 30 of every 320 ms: scanning shares the radio with the panel's connection,
+    # and full-time scanning roughly halved the frame rate through this proxy.
+    interval: 320ms
+    window: 30ms
+
+bluetooth_proxy:
+  active: true             # lets Home Assistant connect through it (needed to send pictures)
+  cache_services: true
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s

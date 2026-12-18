@@ -1,0 +1,213 @@
+// Pixel Studio: Device tab. The panel's own features (brightness, power, orientation, clock,
+// scoreboard, stopwatch, stored GIF slots) and the Bluetooth link.
+const V = new URL(import.meta.url).search;
+const ui = await import(new URL(`./ui.js${V}`, import.meta.url).href);
+const { Tab, thumb, esc, segHtml, wireControls, setSeg, rangeHtml, wireRange, setRange, dialog } = ui;
+
+const ago = (iso) => {
+  if (!iso) return "-";
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (!isFinite(s)) return "-";
+  if (s < 5) return "just now";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+};
+const r1 = (v, d = 1) => (typeof v === "number" ? String(Math.round(v * 10 ** d) / 10 ** d) : v ?? "-");
+
+export class DeviceTab extends Tab {
+  static id = "device";
+  static label = "Device";
+  static icon = "mdi:led-strip-variant";
+  static dock = false;
+  constructor(app) {
+    super(app);
+    this.slot = 1;
+    this.slots = null; // what the backend knows about stored GIFs, if it can tell
+    this.clock = { style: 0, show_date: true, format_24: true };
+    this.score = { p1: 0, p2: 0 };
+    app.on((what) => {
+      if (!this._mounted) return;
+      if (what === "snapshot") this._status();
+      if (what === "slots") this._loadSlots();
+    });
+  }
+  get clockStyles() {
+    const n = this.app.info.native_clock_styles;
+    if (Array.isArray(n)) return n.map((x, i) => (typeof x === "object" ? [Number(x.id ?? i), x.name || `Style ${i + 1}`] : [i, String(x)]));
+    return Array.from({ length: Number(n) || 9 }, (_, i) => [i, `Style ${i + 1}`]);
+  }
+  html() {
+    const admin = this.app.isAdmin;
+    const max = Number(this.app.info.max_slot) || 30;
+    return `<h3>Panel</h3>
+      <div class="field"><label>Power</label><label class="switch"><input type="checkbox" id="dv_power"><span></span></label></div>
+      <div class="field"><label>Brightness</label>${rangeHtml("dv_bri", { min: 1, max: 100, value: this.app.snapshot?.brightness ?? 50, unit: "%" })}</div>
+      <div class="field"><label>Orientation</label>${segHtml("dv_rot", [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]], this._orientation())}</div>
+
+      <h3>Panel clock</h3>
+      <p class="hint" style="margin-top:0">The panel's own clock. It keeps time by itself, so it needs no Bluetooth traffic once shown.</p>
+      <div class="filters" id="dv_clock">${this.clockStyles.map(([v, l]) => `<button class="fchip ${v === this.clock.style ? "on" : ""}" data-cs="${esc(v)}">${esc(l)}</button>`).join("")}</div>
+      <div class="row"><label><input type="checkbox" id="dv_date" ${this.clock.show_date ? "checked" : ""}> Show the date</label>
+        <label><input type="checkbox" id="dv_24" ${this.clock.format_24 ? "checked" : ""}> 24 hours</label>
+        <button class="act" id="dv_clockgo"><ha-icon icon="mdi:clock-outline"></ha-icon>Show clock</button></div>
+
+      <h3>Scoreboard</h3>
+      <div class="row" style="gap:22px">
+        <div class="score"><span class="lbl">Left</span><button class="iconbtn" data-sc="p1:-1" title="Left minus one"><ha-icon icon="mdi:minus"></ha-icon></button>
+          <b id="dv_p1">0</b><button class="iconbtn" data-sc="p1:1" title="Left plus one"><ha-icon icon="mdi:plus"></ha-icon></button></div>
+        <div class="score"><span class="lbl">Right</span><button class="iconbtn" data-sc="p2:-1" title="Right minus one"><ha-icon icon="mdi:minus"></ha-icon></button>
+          <b id="dv_p2">0</b><button class="iconbtn" data-sc="p2:1" title="Right plus one"><ha-icon icon="mdi:plus"></ha-icon></button></div>
+        <button class="sec" id="dv_screset"><ha-icon icon="mdi:restore"></ha-icon>Reset</button>
+      </div>
+
+      <h3>Stopwatch</h3>
+      <div class="row"><button class="sec" data-tm="start"><ha-icon icon="mdi:play"></ha-icon>Start</button>
+        <button class="sec" data-tm="pause"><ha-icon icon="mdi:pause"></ha-icon>Pause</button>
+        <button class="sec" data-tm="stop"><ha-icon icon="mdi:stop"></ha-icon>Stop</button></div>
+
+      <h3>Stored GIFs</h3>
+      <p class="hint" style="margin-top:0">The panel keeps up to ${max} GIFs and plays them by itself. Store one from Effects, Gallery, Image or Draw.</p>
+      <div class="slots" id="dv_slots"></div>
+      <div class="row"><span class="lbl" id="dv_slotname"></span>
+        <button class="act" id="dv_slotshow"><ha-icon icon="mdi:play"></ha-icon>Show slot</button>
+        ${admin ? `<button class="sec" id="dv_slotdel" style="color:var(--error-color,#c62828)"><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button>` : ""}</div>
+
+      <h3>Bluetooth link</h3>
+      <div class="statgrid" id="dv_link"></div>
+      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
+  }
+  mount() {
+    this.$("#dv_power").addEventListener("change", (ev) => this.app.native({ command: "power", value: ev.target.checked }, ev.target.checked ? "Panel on" : "Panel off"));
+    wireRange(this.pane, "dv_bri", (v, final) => final && this.app.native({ command: "brightness", value: v }), "%");
+    wireControls(this.pane, (name, v) => {
+      if (name === "dv_rot") this.app.native({ command: "orientation", value: Number(v) }, `Turned to ${v}°`);
+    });
+    this.$("#dv_clock").addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-cs]");
+      if (!b) return;
+      this.clock.style = Number(b.dataset.cs);
+      this.$$("#dv_clock .fchip").forEach((x) => x.classList.toggle("on", x === b));
+    });
+    this.$("#dv_date").addEventListener("change", (ev) => (this.clock.show_date = ev.target.checked));
+    this.$("#dv_24").addEventListener("change", (ev) => (this.clock.format_24 = ev.target.checked));
+    this.$("#dv_clockgo").addEventListener("click", () => {
+      this.app.stopPreview();
+      this.app.native({ command: "clock", style: this.clock.style, show_date: this.clock.show_date, format_24: this.clock.format_24 }, "Panel clock on");
+    });
+    this.$$("[data-sc]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [k, d] = b.dataset.sc.split(":");
+        this.score[k] = Math.max(0, Math.min(999, this.score[k] + Number(d)));
+        this._sendScore();
+      }),
+    );
+    this.$("#dv_screset").addEventListener("click", () => {
+      this.score = { p1: 0, p2: 0 };
+      this._sendScore();
+    });
+    this.$$("[data-tm]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this.app.stopPreview();
+        this.app.native({ command: "timer", action: b.dataset.tm }, `Stopwatch: ${b.dataset.tm}`);
+      }),
+    );
+    this.$("#dv_slotshow").addEventListener("click", () => this._slotOp("show"));
+    this.$("#dv_slotdel")?.addEventListener("click", () => this._slotOp("delete"));
+    this._slotGrid();
+    this._loadSlots();
+    this._status();
+  }
+  show() {
+    this.app.stopPreview();
+    this._status();
+  }
+  _orientation() {
+    const o = Number(this.app.snapshot?.orientation);
+    if (!isFinite(o)) return "0";
+    return String(o > 3 ? o : o * 90);
+  }
+  _sendScore() {
+    this.$("#dv_p1").textContent = this.score.p1;
+    this.$("#dv_p2").textContent = this.score.p2;
+    clearTimeout(this._scoreT);
+    // Quick taps are merged into one update.
+    this._scoreT = setTimeout(() => this.app.native({ command: "scoreboard", p1: this.score.p1, p2: this.score.p2 }), 250);
+  }
+  async _loadSlots() {
+    // Optional: a backend that remembers its uploads can list them (pixel_studio/slots).
+    try {
+      const r = await this.app.ws({ type: "pixel_studio/slots", panel: this.app.target }, { quiet: true });
+      this.slots = Object.fromEntries((r.slots || []).map((s) => [Number(s.slot), s]));
+    } catch {
+      this.slots = null;
+    }
+    this._slotGrid();
+  }
+  _slotGrid() {
+    const max = Number(this.app.info.max_slot) || 30;
+    const box = this.$("#dv_slots");
+    box.innerHTML = Array.from({ length: max }, (_, i) => i + 1)
+      .map((n) => {
+        const s = this.slots?.[n];
+        return `<button class="tile ${n === this.slot ? "on" : ""}" data-slot="${n}" title="${esc(s?.name || `Slot ${n}`)}">
+          ${s?.thumb ? `<canvas></canvas>` : ""}<div class="t" style="justify-content:center;font-size:${s?.thumb ? 12 : 16}px"><span>${n}</span></div></button>`;
+      })
+      .join("");
+    box.querySelectorAll("[data-slot]").forEach((b) => {
+      const s = this.slots?.[Number(b.dataset.slot)];
+      const c = b.querySelector("canvas");
+      if (c) thumb(c, s.thumb, s.w || this.app.size.w, s.h || this.app.size.h);
+      b.addEventListener("click", () => {
+        this.slot = Number(b.dataset.slot);
+        box.querySelectorAll("[data-slot]").forEach((x) => x.classList.toggle("on", x === b));
+        this._slotName();
+      });
+      b.addEventListener("dblclick", () => this._slotOp("show"));
+    });
+    this._slotName();
+  }
+  _slotName() {
+    const s = this.slots?.[this.slot];
+    this.$("#dv_slotname").textContent = `Slot ${this.slot}${s?.name ? `: ${s.name}` : this.slots && !s ? " (empty)" : ""}`;
+  }
+  async _slotOp(op) {
+    const n = this.slot;
+    if (op === "delete") {
+      const ok = await dialog(this.app.shadowRoot, { heading: `Delete slot ${n}?`, body: "The GIF stored in this slot is removed from the panel.", ok: "Delete", danger: true });
+      if (!ok) return;
+    } else this.app.stopPreview();
+    try {
+      await this.app.ws({ type: "pixel_studio/slot", panel: this.app.target, op, slot: n });
+      this.app.toast(op === "show" ? `Showing slot ${n}` : `Slot ${n} deleted`);
+      if (op === "delete") this._loadSlots();
+    } catch {}
+  }
+  _status() {
+    const snap = this.app.snapshot;
+    if (!snap || !this.$("#dv_link")) return;
+    const link = snap.link || {};
+    const st = snap.status || {};
+    const pw = this.$("#dv_power");
+    pw.checked = link.power !== false;
+    pw.disabled = !link.available && link.available !== undefined;
+    if (this.app.shadowRoot.activeElement !== this.$("#dv_bri") && snap.brightness !== undefined && snap.brightness !== null) setRange(this.pane, "dv_bri", snap.brightness, "%");
+    setSeg(this.pane, "dv_rot", this._orientation());
+    const cells = [
+      [link.connected ? "connected" : link.available === false ? "out of reach" : "not connected", "link"],
+      [link.source || "-", "via"],
+      [link.rssi ?? "-", "RSSI dBm"],
+      [link.mtu ?? "-", "MTU"],
+      [r1(st.fps), "frames / s"],
+      [r1(st.last_upload_s, 2), "last upload s"],
+      [st.frames_sent ?? "-", "frames sent"],
+      [ago(st.updated), "updated"],
+      [`${snap.width ?? "?"}×${snap.height ?? "?"}`, "LEDs"],
+    ];
+    this.$("#dv_link").innerHTML = cells.map(([v, l]) => `<div class="stat"><b title="${esc(v)}">${esc(v)}</b>${esc(l)}</div>`).join("");
+    const err = link.error || st.error;
+    const bar = this.$("#dv_err");
+    bar.classList.toggle("hide", !err);
+    bar.querySelector("span").textContent = err || "";
+  }
+}

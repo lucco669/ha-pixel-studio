@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+# ESPHome: only the example is part of the repo (secrets and builds stay local)
+esphome/*
+!esphome/bt-proxy.example.yaml

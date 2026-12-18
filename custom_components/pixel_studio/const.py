@@ -1,0 +1,27 @@
+"""Constants for Pixel Studio (pixel_studio)."""
+
+DOMAIN = "pixel_studio"
+
+CONF_ADDRESS = "address"
+CONF_WIDTH = "width"
+CONF_HEIGHT = "height"
+
+# Until the panel has told us its size (and for previews with no panel at all).
+DEFAULT_SIZE = (32, 32)
+
+PANEL_URL = "pixel-studio"
+PANEL_COMPONENT = "pixel-studio-panel"
+STATIC_URL = "/pixel_studio_static"
+
+SIGNAL_STATUS = "pixel_studio_status_{}"
+
+# Streaming: never ask for more than this many frames per second, whatever an effect wants.
+MAX_FPS = 12.0
+
+# Native GIF slots on the panel (the iPixel app offers 1-30 on most models).
+MAX_SLOT = 30
+
+ORIENTATIONS = {"0": 0, "90": 1, "180": 2, "270": 3}
+
+# The panel's own clock faces (style byte 0-8).
+NATIVE_CLOCK_STYLES = 9

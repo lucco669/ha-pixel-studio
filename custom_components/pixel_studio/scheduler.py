@@ -1,0 +1,251 @@
+"""Weekly schedule: time windows that put library items, effects, clocks... on the panel.
+
+Rules are checked in order; the first enabled rule whose window contains "now"
+wins. A window is a start and end time on chosen weekdays (the day it starts);
+times are "HH:MM" or "sunrise"/"sunset" with an optional +/- minutes offset, and
+a window may cross midnight. When no rule applies, the fallback runs: nothing
+(keep whatever is shown), "off", or any action.
+
+Applying happens only when the winning rule changes, so a manual show from the
+page or an automation stays until the schedule's next change ("Resume" applies
+the current rule again at once).
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import re
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from uuid import uuid4
+
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.sun import get_astral_event_date
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN
+from .sources import validate_action
+
+_LOGGER = logging.getLogger(__name__)
+
+SIGNAL_SCHEDULE = f"{DOMAIN}_schedule"
+MAX_RULES = 60
+TIME_RE = re.compile(r"^\s*(?:(\d{1,2}):(\d{2})|(sunrise|sunset)\s*(?:([+-])\s*(\d{1,3}))?)\s*$", re.I)
+RETRY_AFTER = timedelta(seconds=90)
+
+
+def parse_when(value: str) -> tuple[str, int, int] | None:
+    m = TIME_RE.match(str(value or ""))
+    if not m:
+        return None
+    if m.group(1) is not None:
+        h, mi = int(m.group(1)), int(m.group(2))
+        if h > 24 or mi > 59 or (h == 24 and mi):
+            return None
+        return ("clock", h, mi)
+    offset = int(m.group(5) or 0) * (-1 if m.group(4) == "-" else 1)
+    return (m.group(3).lower(), offset, 0)
+
+
+class Scheduler:
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self.store: Store = Store(hass, 1, f"{DOMAIN}.schedule")
+        self.config: dict[str, Any] = {"enabled": False, "rules": [], "fallback": None}
+        self._unsub: CALLBACK_TYPE | None = None
+        # Per curtain: what the scheduler last applied and the engine job it started.
+        self._applied: dict[str, dict[str, Any]] = {}
+        self.status: dict[str, Any] = {"active": None, "until": None, "next": None, "next_at": None}
+
+    async def async_load(self) -> None:
+        stored = await self.store.async_load()
+        if isinstance(stored, dict):
+            self.config.update({k: stored[k] for k in ("enabled", "rules", "fallback") if k in stored})
+
+    @callback
+    def start(self) -> None:
+        if self._unsub is None:
+            self._unsub = async_track_time_interval(self.hass, self._tick, timedelta(seconds=15))
+        self.hass.async_create_task(self.tick())
+
+    @callback
+    def shutdown(self) -> None:
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+
+    # ----------------------------------------------------------------- config
+    async def save(self, config: dict[str, Any]) -> dict[str, Any]:
+        rules_in = config.get("rules", self.config["rules"])
+        if not isinstance(rules_in, list) or len(rules_in) > MAX_RULES:
+            raise ValueError(f"at most {MAX_RULES} rules")
+        rules = []
+        for raw in rules_in:
+            if not isinstance(raw, dict):
+                raise ValueError("each rule must be an object")
+            name = str(raw.get("name") or "").strip()[:80] or "Rule"
+            days = sorted({int(d) for d in raw.get("days", range(7)) if 0 <= int(d) <= 6})
+            if not days:
+                raise ValueError(f"{name}: pick at least one day")
+            for key in ("start", "end"):
+                if parse_when(raw.get(key, "")) is None:
+                    raise ValueError(f"{name}: {key} must be HH:MM or sunrise/sunset ±minutes")
+            action = validate_action(self.hass, raw.get("action"))
+            brightness = raw.get("brightness")
+            if brightness not in (None, ""):
+                brightness = max(1, min(100, int(brightness)))
+            else:
+                brightness = None
+            rules.append(
+                {
+                    "id": str(raw.get("id") or uuid4().hex[:10]),
+                    "name": name,
+                    "enabled": bool(raw.get("enabled", True)),
+                    "days": days,
+                    "start": str(raw["start"]).strip(),
+                    "end": str(raw["end"]).strip(),
+                    "action": action,
+                    "brightness": brightness,
+                    "panel": raw.get("panel") or raw.get("curtain") or None,
+                }
+            )
+        fallback = config.get("fallback", self.config.get("fallback"))
+        if fallback is not None:
+            fallback = validate_action(self.hass, fallback)
+        self.config = {
+            "enabled": bool(config.get("enabled", self.config["enabled"])),
+            "rules": rules,
+            "fallback": fallback,
+        }
+        await self.store.async_save(self.config)
+        # Re-evaluate at once; changed rules apply now.
+        self._applied.clear()
+        await self.tick()
+        return self.snapshot()
+
+    async def set_enabled(self, enabled: bool) -> None:
+        self.config["enabled"] = bool(enabled)
+        await self.store.async_save(self.config)
+        self._applied.clear()
+        await self.tick()
+
+    async def resume(self) -> None:
+        self._applied.clear()
+        await self.tick()
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"config": copy.deepcopy(self.config), "status": dict(self.status)}
+
+    # ------------------------------------------------------------------- time
+    def _moment(self, when: str, day: date) -> datetime | None:
+        parsed = parse_when(when)
+        if parsed is None:
+            return None
+        kind, a, b = parsed
+        if kind == "clock":
+            base = datetime.combine(day, time(0, 0), tzinfo=dt_util.get_default_time_zone())
+            return base + timedelta(hours=a, minutes=b)
+        event = get_astral_event_date(self.hass, kind, day)
+        if event is None:
+            return None
+        return dt_util.as_local(event) + timedelta(minutes=a)
+
+    def windows(self, rule: dict[str, Any], around: datetime, days_back: int = 1, days_ahead: int = 8):
+        """(start, end) windows of a rule that start on the days around 'around'."""
+        today = around.date()
+        for offset in range(-days_back, days_ahead + 1):
+            day = today + timedelta(days=offset)
+            if day.weekday() not in rule["days"]:
+                continue
+            start = self._moment(rule["start"], day)
+            end = self._moment(rule["end"], day)
+            if start is None or end is None:
+                continue
+            if end <= start:
+                end_next = self._moment(rule["end"], day + timedelta(days=1))
+                if end_next is None:
+                    continue
+                end = end_next
+            yield start, end
+
+    def active_rule(self, now: datetime, curtain: str | None = None) -> tuple[dict[str, Any] | None, datetime | None]:
+        for rule in self.config["rules"]:
+            if not rule.get("enabled", True):
+                continue
+            if curtain and rule.get("panel") and rule["panel"].upper() != curtain.upper():
+                continue
+            for start, end in self.windows(rule, now, days_back=1, days_ahead=0):
+                if start <= now < end:
+                    return rule, end
+        return None, None
+
+    def next_change(self, now: datetime) -> tuple[str | None, datetime | None]:
+        best: tuple[str | None, datetime | None] = (None, None)
+        for rule in self.config["rules"]:
+            if not rule.get("enabled", True):
+                continue
+            for start, _end in self.windows(rule, now, days_back=0, days_ahead=7):
+                if start > now and (best[1] is None or start < best[1]):
+                    best = (rule["name"], start)
+        return best
+
+    # ------------------------------------------------------------------- tick
+    async def _tick(self, _now: datetime) -> None:
+        await self.tick()
+
+    async def tick(self) -> None:
+        from . import engines  # noqa: PLC0415
+
+        now = dt_util.now()
+        status: dict[str, Any] = {"active": None, "until": None, "next": None, "next_at": None}
+        nxt, nxt_at = self.next_change(now)
+        status["next"], status["next_at"] = nxt, nxt_at.isoformat() if nxt_at else None
+        for engine in list(engines(self.hass).values()):
+            rule, until = self.active_rule(now, engine.address)
+            if status["active"] is None and rule is not None:
+                status["active"], status["until"] = rule["name"], until.isoformat() if until else None
+            if not self.config["enabled"]:
+                continue
+            key = rule["id"] if rule else "__fallback__"
+            applied = self._applied.get(engine.address)
+            if applied and applied["key"] == key:
+                # Same slot. Retry only when our own job failed (e.g. panel out of reach).
+                if (
+                    engine.job_serial == applied["serial"]
+                    and not engine.running
+                    and engine.status.get("error")
+                    and now - applied["at"] > RETRY_AFTER
+                ):
+                    _LOGGER.info("Schedule: retrying %s after error: %s", key, engine.status["error"])
+                else:
+                    continue
+            await self._apply(engine, rule, until, key, now)
+        if status != self.status:
+            self.status = status
+            async_dispatcher_send(self.hass, SIGNAL_SCHEDULE)
+
+    async def _apply(self, engine, rule, until, key, now) -> None:
+        if rule is None:
+            action = self.config.get("fallback")
+            name = "fallback"
+            brightness = None
+        else:
+            action = rule["action"]
+            name = rule["name"]
+            brightness = rule.get("brightness")
+        serial = engine.job_serial
+        try:
+            if action is not None:
+                if brightness:
+                    await engine.set_brightness(brightness)
+                duration = (until - now).total_seconds() + 1 if until else None
+                serial = await engine.play(action, duration=duration, origin="schedule", name=name)
+                _LOGGER.info("Schedule: %s on %s", name, engine.name)
+        except Exception as err:  # noqa: BLE001 - keep the scheduler alive
+            _LOGGER.warning("Schedule: could not start %s: %s", name, err)
+            engine._changed(error=f"schedule {name}: {err}")  # noqa: SLF001
+        self._applied[engine.address] = {"key": key, "serial": serial, "at": now}

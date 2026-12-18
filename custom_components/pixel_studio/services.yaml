@@ -1,0 +1,637 @@
+.panel: &panel
+  name: Panel
+  description: The panel (any of its entities, or its Bluetooth address). Leave empty for the first panel.
+  example: light.pixel_panel_5bf2
+  selector:
+    entity:
+      integration: pixel_studio
+
+.duration: &duration
+  name: Duration
+  description: Seconds to show it (loops it). Leave empty to play it to its end.
+  selector:
+    number:
+      min: 1
+      max: 604800
+      unit_of_measurement: s
+      mode: box
+
+.playback: &playback
+  name: Playback
+  description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
+  default: stream
+  selector:
+    select:
+      options:
+        - label: Live
+          value: stream
+        - label: Smooth (stored on the panel)
+          value: native
+
+.color: &color
+  selector:
+    text:
+
+show_effect:
+  name: Show effect
+  description: Play an animated effect.
+  fields:
+    panel: *panel
+    effect:
+      name: Effect
+      required: true
+      example: plasma
+      selector:
+        text:
+    params:
+      name: Settings
+      description: Effect settings, e.g. {"palette":"aurora","speed":60}.
+      selector:
+        object:
+    playback: *playback
+    duration: *duration
+
+show_picture:
+  name: Show gallery picture
+  description: Show one of the built-in pixel-art pictures.
+  fields:
+    panel: *panel
+    picture:
+      name: Picture
+      required: true
+      example: cat
+      selector:
+        text:
+    playback: *playback
+    duration: *duration
+
+show_text:
+  name: Show text
+  description: Show or scroll a message.
+  fields:
+    panel: *panel
+    text:
+      name: Text
+      required: true
+      example: Hello!
+      selector:
+        text:
+    mode:
+      name: Mode
+      default: auto
+      selector:
+        select:
+          options: [auto, static, scroll]
+    font:
+      name: Font
+      default: normal
+      selector:
+        select:
+          options: [normal, small, tiny, big]
+    color:
+      <<: *color
+      name: Colour
+      description: A name, #rrggbb or rainbow.
+      default: white
+    background:
+      <<: *color
+      name: Background
+      default: black
+    scale:
+      name: Scale
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 4
+    hold:
+      name: Page time
+      description: Seconds per page for static text.
+      default: 3
+      selector:
+        number:
+          min: 0.5
+          max: 3600
+          step: 0.5
+          unit_of_measurement: s
+    speed:
+      name: Scroll speed
+      default: 16
+      selector:
+        number:
+          min: 2
+          max: 80
+          unit_of_measurement: px/s
+    loops:
+      name: Loops
+      description: How many times to scroll (0 = until stopped).
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 1000
+    playback: *playback
+    duration: *duration
+
+show_image:
+  name: Show image
+  description: Show a picture or an animated GIF from a URL, /local/ or /media/ address, an allowed path or base64 data.
+  fields:
+    panel: *panel
+    url:
+      name: URL
+      example: /local/pixel/cat.gif
+      selector:
+        text:
+    path:
+      name: Path
+      selector:
+        text:
+    data:
+      name: Base64 data
+      selector:
+        text:
+    fit:
+      name: Fit
+      default: cover
+      selector:
+        select:
+          options: [cover, contain, stretch]
+    rotate:
+      name: Rotate
+      default: 0
+      selector:
+        select:
+          options: ["0", "90", "180", "270"]
+    zoom:
+      name: Zoom
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 0.1
+    brightness:
+      name: Brightness
+      default: 1
+      selector:
+        number:
+          min: 0.1
+          max: 3
+          step: 0.05
+    contrast:
+      name: Contrast
+      default: 1
+      selector:
+        number:
+          min: 0.1
+          max: 3
+          step: 0.05
+    saturation:
+      name: Saturation
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 4
+          step: 0.05
+    loops:
+      name: Loops
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 1000
+    frame_interval:
+      name: Frame time
+      description: Override the GIF's own frame times.
+      selector:
+        number:
+          min: 0.02
+          max: 60
+          step: 0.01
+          unit_of_measurement: s
+    playback: *playback
+    duration: *duration
+
+show_pixels:
+  name: Show pixels
+  description: Paint every pixel, row by row (colour names, #rrggbb or [r, g, b]).
+  fields:
+    panel: *panel
+    pixels:
+      name: Pixels
+      required: true
+      selector:
+        object:
+    width:
+      name: Width
+      description: Pixels per row (default the panel's width).
+      selector:
+        number:
+          min: 1
+          max: 512
+
+show_clock:
+  name: Show clock
+  description: A clock face drawn by Home Assistant.
+  fields:
+    panel: *panel
+    style:
+      name: Style
+      default: big
+      selector:
+        text:
+    hours_color:
+      <<: *color
+      name: Hours colour
+      default: white
+    minutes_color:
+      <<: *color
+      name: Minutes colour
+      default: yellow
+    accent_color:
+      <<: *color
+      name: Accent colour
+      default: cyan
+    background:
+      <<: *color
+      name: Background
+      default: black
+    seconds:
+      name: Seconds
+      default: "off"
+      selector:
+        select:
+          options: ["off", dot, fill]
+    lang:
+      name: Language
+      default: auto
+      selector:
+        select:
+          options: [auto, en, pl]
+    target:
+      name: Countdown target
+      example: "12-24"
+      selector:
+        text:
+    label:
+      name: Countdown label
+      selector:
+        text:
+    weather_entity:
+      name: Weather
+      selector:
+        entity:
+          domain: weather
+    temperature_entity:
+      name: Temperature sensor
+      selector:
+        entity:
+          domain: sensor
+    duration: *duration
+
+show_home:
+  name: Show Home screens
+  description: Sensor values, graphs, gauges and icons, rotating every few seconds.
+  fields:
+    panel: *panel
+    screens:
+      name: Screens
+      required: true
+      description: 'A list like [{"entity": "sensor.outside_temperature", "style": "value"}].'
+      selector:
+        object:
+    seconds:
+      name: Seconds per screen
+      default: 10
+      selector:
+        number:
+          min: 2
+          max: 3600
+          unit_of_measurement: s
+    duration: *duration
+
+show_live:
+  name: Show live text
+  description: Text from a template, redrawn every interval.
+  fields:
+    panel: *panel
+    template:
+      name: Template
+      required: true
+      example: "{{ states('sensor.outside_temperature') }}°"
+      selector:
+        template:
+    mode:
+      name: Mode
+      default: auto
+      selector:
+        select:
+          options: [auto, static, scroll]
+    font:
+      name: Font
+      default: normal
+      selector:
+        select:
+          options: [normal, small, tiny, big]
+    color:
+      <<: *color
+      name: Colour
+      default: white
+    background:
+      <<: *color
+      name: Background
+      default: black
+    interval:
+      name: Interval
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 86400
+          unit_of_measurement: s
+    duration: *duration
+
+show_now_playing:
+  name: Show now playing
+  description: The cover of what a media player plays, with progress, title or a spinning record.
+  fields:
+    panel: *panel
+    entity:
+      name: Media player
+      required: true
+      selector:
+        entity:
+          domain: media_player
+    style:
+      name: Style
+      default: art_progress
+      selector:
+        select:
+          options: [art, art_progress, art_title, vinyl, bars]
+    duration: *duration
+
+show_ai_usage:
+  name: Show AI usage
+  description: Claude and Codex plan limits (published by Agent Cube) and this month's API spend, page by page.
+  fields:
+    panel: *panel
+    pages:
+      name: Pages
+      default: [claude, codex, spend]
+      selector:
+        select:
+          multiple: true
+          options: [claude, codex, both, spend]
+    seconds:
+      name: Seconds per page
+      default: 8
+      selector:
+        number:
+          min: 3
+          max: 600
+          unit_of_measurement: s
+    claude_entity:
+      name: Claude sensor
+      description: Default sensor.agent_cube_claude.
+      selector:
+        entity:
+          domain: sensor
+    codex_entity:
+      name: Codex sensor
+      description: Default sensor.agent_cube_codex.
+      selector:
+        entity:
+          domain: sensor
+    spend_entity:
+      name: API spend sensor
+      description: Default sensor.koszty_api_w_tym_miesiacu.
+      selector:
+        entity:
+          domain: sensor
+    duration: *duration
+
+show_camera:
+  name: Show camera
+  description: Snapshots from a camera, refreshed every interval.
+  fields:
+    panel: *panel
+    entity:
+      name: Camera
+      required: true
+      selector:
+        entity:
+          domain: camera
+    interval:
+      name: Interval
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 3600
+          unit_of_measurement: s
+    fit:
+      name: Fit
+      default: cover
+      selector:
+        select:
+          options: [cover, contain, stretch]
+    duration: *duration
+
+show_web_image:
+  name: Show web image
+  description: A picture from an address, refreshed every interval (a weather radar, a webcam).
+  fields:
+    panel: *panel
+    url:
+      name: URL
+      required: true
+      selector:
+        text:
+    interval:
+      name: Refresh
+      description: Seconds between downloads (0 = once).
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 86400
+          unit_of_measurement: s
+    fit:
+      name: Fit
+      default: contain
+      selector:
+        select:
+          options: [cover, contain, stretch]
+    duration: *duration
+
+play:
+  name: Play library item or playlist
+  description: Play something saved on the Pixel Studio page.
+  fields:
+    panel: *panel
+    item:
+      name: Item
+      description: Item name or id.
+      selector:
+        text:
+    playlist:
+      name: Playlist
+      description: Playlist name or id.
+      selector:
+        text:
+    duration: *duration
+
+play_action:
+  name: Play action
+  description: Play any action, e.g. {"type":"effect","effect":"fire"}. See the README for the format.
+  fields:
+    panel: *panel
+    action:
+      name: Action
+      required: true
+      selector:
+        object:
+    duration: *duration
+
+store_gif:
+  name: Store on the panel
+  description: Bake a library item or action into a GIF and store it in one of the panel's slots.
+  fields:
+    panel: *panel
+    slot:
+      name: Slot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 30
+    item:
+      name: Library item
+      selector:
+        text:
+    action:
+      name: Action
+      selector:
+        object:
+
+show_slot:
+  name: Show stored GIF
+  description: Play a GIF stored in one of the panel's slots.
+  fields:
+    panel: *panel
+    slot:
+      name: Slot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 30
+
+delete_slot:
+  name: Delete stored GIF
+  fields:
+    panel: *panel
+    slot:
+      name: Slot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 30
+
+panel_clock:
+  name: Panel's own clock
+  description: The clock built into the panel (keeps running without Home Assistant).
+  fields:
+    panel: *panel
+    style:
+      name: Style
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 8
+    show_date:
+      name: Show date
+      default: true
+      selector:
+        boolean:
+    format_24:
+      name: 24-hour
+      default: true
+      selector:
+        boolean:
+
+scoreboard:
+  name: Scoreboard
+  description: The panel's own two-player scoreboard.
+  fields:
+    panel: *panel
+    p1:
+      name: Left score
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 99
+    p2:
+      name: Right score
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 99
+
+stopwatch:
+  name: Stopwatch
+  description: The panel's own stopwatch.
+  fields:
+    panel: *panel
+    command:
+      name: Command
+      required: true
+      selector:
+        select:
+          options: [start, pause, stop]
+
+settings:
+  name: Settings
+  fields:
+    panel: *panel
+    brightness:
+      name: Brightness
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    orientation:
+      name: Orientation
+      selector:
+        select:
+          options: ["0", "90", "180", "270"]
+
+stop:
+  name: Stop
+  description: Stop what is playing (the panel keeps the last picture).
+  fields:
+    panel: *panel
+
+resume_schedule:
+  name: Resume schedule
+  description: Go back to what the schedule says now.
+
+speed_test:
+  name: Speed test
+  description: Stream busy frames and report how fast the link is.
+  fields:
+    panel: *panel
+    frames:
+      name: Frames
+      default: 20
+      selector:
+        number:
+          min: 3
+          max: 100

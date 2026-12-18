@@ -1,0 +1,562 @@
+"""Per-panel playback engine: one job at a time, frames streamed over Bluetooth
+or baked into a GIF that the panel loops by itself."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import random
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util import dt as dt_util
+
+from . import protocol as proto
+from .ble import PanelLink, PanelLinkError
+from .canvas import Canvas, encode_gif, encode_png, fit_frame, frame_to_b64
+from .const import DEFAULT_SIZE, DOMAIN, SIGNAL_STATUS
+from .show import Show
+from .sources import (
+    BAKEABLE,
+    ENGINE_TYPES,
+    action_source,
+    bake_action,
+    library,
+    monotonic,
+    resolve_item,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+UPLOAD_ATTEMPTS = 3
+# The page mirror gets at most this many snapshots per second.
+SNAPSHOT_FPS = 4.0
+GIF_CACHE = 8
+
+
+class PanelEngine:
+    """Drives one panel. Jobs are cooperative: stop waits for the frame in flight."""
+
+    def __init__(self, hass: HomeAssistant, link: PanelLink, name: str, size: tuple[int, int] | None = None) -> None:
+        self.hass = hass
+        self.link = link
+        self.address = link.address
+        self.name = name
+        self.width, self.height = size or DEFAULT_SIZE
+        self.brightness = 80
+        self.orientation = 0
+        self.last_frame: bytes = bytes(self.width * self.height * 3)
+        self._task: asyncio.Task | None = None
+        self._stop = asyncio.Event()
+        self._listeners: set[Callable[[], None]] = set()
+        self.status: dict[str, Any] = {
+            "state": "idle",
+            "job": None,
+            "origin": None,
+            "item": None,
+            "frames_sent": 0,
+            "last_upload_s": None,
+            "avg_upload_s": None,
+            "fps": None,
+            "error": None,
+            "updated": None,
+        }
+        self._last_frame_at: float | None = None
+        self._last_push = 0.0
+        self._push_handle: asyncio.TimerHandle | None = None
+        # Bumped on every job start, so the scheduler can tell its job from a manual one.
+        self.job_serial = 0
+        # What the panel shows when no job runs: "picture", "gif", "native", "off" or None (unknown).
+        self.showing: str | None = None
+        self._gifs: dict[str, bytes] = {}
+        self.on_size: Callable[[int, int], None] | None = None
+        link.add_listener(self._link_changed)
+
+    # ------------------------------------------------------------------ status
+    @callback
+    def _link_changed(self) -> None:
+        info = self.link.info
+        if info is not None and (info.width, info.height) != (self.width, self.height):
+            _LOGGER.info("Panel %s is %dx%d", self.address, info.width, info.height)
+            self.width, self.height = info.width, info.height
+            self.last_frame = bytes(self.width * self.height * 3)
+            if self.on_size:
+                self.on_size(self.width, self.height)
+        self._push(force=True)
+
+    @callback
+    def add_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.add(cb)
+        return lambda: self._listeners.discard(cb)
+
+    @callback
+    def _changed(self, **values: Any) -> None:
+        self.status.update(values)
+        self.status["updated"] = dt_util.utcnow().isoformat()
+        self._push(force=bool(values) and "frames_sent" not in values)
+
+    @callback
+    def _push(self, force: bool = False) -> None:
+        """Tell entities and pages; frame-by-frame updates are throttled."""
+        now = monotonic()
+        if not force and now - self._last_push < 1.0 / SNAPSHOT_FPS:
+            if self._push_handle is None:
+                self._push_handle = self.hass.loop.call_later(1.0 / SNAPSHOT_FPS, self._push_later)
+            return
+        self._last_push = now
+        async_dispatcher_send(self.hass, SIGNAL_STATUS.format(self.address))
+        for cb in list(self._listeners):
+            cb()
+
+    @callback
+    def _push_later(self) -> None:
+        self._push_handle = None
+        self._push(force=True)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "address": self.address,
+            "name": self.name,
+            "width": self.width,
+            "height": self.height,
+            "brightness": self.brightness,
+            "orientation": self.orientation,
+            "showing": self.showing,
+            "status": dict(self.status),
+            "frame": frame_to_b64(self.last_frame),
+            "link": {
+                "available": self.link.available,
+                "connected": self.link.connected,
+                "power": self.link.power,
+                "error": self.link.last_error,
+                "source": self.link.source,
+                "rssi": self.link.rssi,
+                "mtu": self.link.mtu,
+                "uploads": self.link.uploads,
+            },
+        }
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    # --------------------------------------------------------------- transport
+    async def send(self, frame: bytes, *, force: bool = False, live: bool = False) -> None:
+        """Show one frame (skipped when the panel already shows exactly this).
+
+        live: part of a fast stream; the next frame may go out before this one is confirmed.
+        """
+        if len(frame) != self.width * self.height * 3:
+            raise ValueError("frame size does not match the panel")
+        if not force and frame == self.last_frame and self.showing == "picture":
+            return
+        png = encode_png(frame, self.width, self.height)
+        t0 = monotonic()
+        for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+            try:
+                await self.link.send_picture(png, pipelined=live and attempt == 1)
+                break
+            except PanelLinkError as err:
+                if attempt == UPLOAD_ATTEMPTS or self._stop.is_set():
+                    raise
+                _LOGGER.debug("Upload to %s failed (%s), retrying", self.address, err)
+                await asyncio.sleep(1.0 * attempt)
+        now = monotonic()
+        seconds = now - t0
+        fps = None
+        if self._last_frame_at is not None and self.running:
+            period = now - self._last_frame_at
+            fps = round(1.0 / period, 1) if period > 0 else None
+        self._last_frame_at = now
+        avg = self.status["avg_upload_s"]
+        avg = seconds if avg is None else avg * 0.8 + seconds * 0.2
+        self.last_frame = frame
+        self.showing = "picture"
+        if self.link.power is False:
+            self.link.power = True
+        self._changed(
+            frames_sent=self.status["frames_sent"] + 1,
+            last_upload_s=round(seconds, 3),
+            avg_upload_s=round(avg, 3),
+            fps=fps,
+            error=None,
+        )
+
+    async def send_gif(self, frames: list[bytes], durations: list[int], *, slot: int = 0) -> dict[str, Any]:
+        """Upload frames as a GIF the panel loops itself (slot 0 = play now, 1..N = store too)."""
+        key = hashlib.sha1(b"".join(frames) + json.dumps(durations).encode()).hexdigest()
+        gif = self._gifs.get(key)
+        if gif is None:
+            gif = await self.hass.async_add_executor_job(encode_gif, frames, durations, self.width, self.height)
+            self._gifs[key] = gif
+            while len(self._gifs) > GIF_CACHE:
+                self._gifs.pop(next(iter(self._gifs)))
+        t0 = monotonic()
+        self._changed(item=self.status.get("item"), last_upload_s=None)
+        await self.link.send_gif(gif, slot)
+        seconds = round(monotonic() - t0, 2)
+        self.last_frame = frames[0]
+        self.showing = "gif"
+        self._changed(last_upload_s=seconds, error=None)
+        return {"bytes": len(gif), "seconds": seconds, "frames": len(frames)}
+
+    # -------------------------------------------------------------------- jobs
+    async def stop(self) -> None:
+        task = self._task
+        if task is None or task.done():
+            return
+        self._stop.set()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=10)
+        except (TimeoutError, asyncio.CancelledError):
+            task.cancel()
+        except Exception:  # noqa: BLE001 - job errors are reported in status
+            pass
+
+    async def start(
+        self, job: str, work: Callable[[], Awaitable[None]], *, origin: str = "manual", item: str | None = None
+    ) -> int:
+        await self.stop()
+        self._stop = asyncio.Event()
+        self._last_frame_at = None
+        self.job_serial += 1
+        self._changed(state="playing", job=job, origin=origin, item=item, error=None, fps=None)
+        self._task = self.hass.async_create_background_task(
+            self._run(work), name=f"pixel_studio {self.address} {job}"
+        )
+        return self.job_serial
+
+    async def _run(self, work: Callable[[], Awaitable[None]]) -> None:
+        try:
+            await work()
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Pixel Studio job failed on %s: %s", self.address, err)
+            self._changed(error=str(err))
+        finally:
+            self._changed(state="idle", job=None, fps=None)
+
+    async def wait(self, seconds: float | None, wake: asyncio.Event | None = None) -> bool:
+        """Sleep unless stopped (None = until stopped); `wake` ends the sleep early.
+        Returns False when the job should end."""
+        if self._stop.is_set():
+            return False
+        if seconds is not None and seconds <= 0:
+            return True
+        if wake is not None:
+            if wake.is_set():
+                return True
+            waiters = [asyncio.ensure_future(self._stop.wait()), asyncio.ensure_future(wake.wait())]
+            try:
+                await asyncio.wait(waiters, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for w in waiters:
+                    w.cancel()
+            return not self._stop.is_set()
+        try:
+            await asyncio.wait_for(self._stop.wait(), timeout=seconds)
+        except TimeoutError:
+            return True
+        return False
+
+    async def run_source(self, source: AsyncIterator[Show], deadline: float | None = None) -> bool:
+        """Play a source until it ends, the deadline passes or the job is stopped.
+        Returns False when stopped (the caller should end the job)."""
+        try:
+            async for step in source:
+                if self._stop.is_set():
+                    return False
+                if deadline is not None and monotonic() >= deadline:
+                    return True
+                t0 = monotonic()
+                await self.send(step.frame, live=step.hold is not None and step.hold < 1.0)
+                if step.hold is None:
+                    # Finished: keep the picture. In a timed slot, keep it until the slot ends.
+                    if deadline is None:
+                        return True
+                    return await self.wait(deadline - monotonic())
+                wait = step.hold - (monotonic() - t0)
+                if deadline is not None:
+                    wait = min(wait, deadline - monotonic())
+                if not await self.wait(wait, step.wake):
+                    return False
+            if deadline is not None:
+                return await self.wait(deadline - monotonic())
+            return True
+        finally:
+            await source.aclose()
+
+    async def run_action(self, action: dict[str, Any], deadline: float | None, *, repeat: bool) -> bool:
+        """One action inside a job (also a playlist step). False when stopped."""
+        action = resolve_item(self.hass, action)
+        t = action["type"]
+        if t in ("slot", "native_clock", "scoreboard"):
+            await self._native(action)
+            return await self.wait(None if deadline is None else deadline - monotonic())
+        if t in BAKEABLE and action.get("playback") == "native":
+            self._changed(job=f"{_job_name(action)} (uploading)")
+            frames, durations = await self.hass.async_add_executor_job(
+                bake_action, self.hass, action, self.width, self.height
+            )
+            if self._stop.is_set():
+                return False
+            await self.send_gif(frames, durations)
+            self._changed(job=f"{_job_name(action)} (on the panel)")
+            return await self.wait(None if deadline is None else deadline - monotonic())
+        source = action_source(self.hass, action, self.width, self.height, repeat=repeat)
+        return await self.run_source(source, deadline)
+
+    async def _native(self, action: dict[str, Any]) -> None:
+        t = action["type"]
+        if t == "slot":
+            await self.link.command(proto.show_slot(int(action["slot"])))
+        elif t == "native_clock":
+            await self.link.command(
+                proto.clock_mode(
+                    int(action.get("style", 0)),
+                    show_date=bool(action.get("show_date", True)),
+                    format_24=bool(action.get("format_24", True)),
+                    now=dt_util.now(),
+                )
+            )
+        elif t == "scoreboard":
+            await self.link.command(proto.scoreboard(int(action.get("p1", 0)), int(action.get("p2", 0))))
+        self.showing = "native"
+        self.link.power = True
+
+    # ------------------------------------------------------------ job builders
+    async def play(
+        self,
+        action: dict[str, Any],
+        *,
+        duration: float | None = None,
+        job: str | None = None,
+        origin: str = "manual",
+        name: str | None = None,
+    ) -> int:
+        """Start any action. duration=None plays it to its natural end."""
+        t = action.get("type")
+        if t == "off":
+            return await self.turn_off(origin=origin)
+        if t == "playlist":
+            return await self.play_playlist(library(self.hass).playlist(action["id"]), origin=origin)
+        if t == "item":
+            item = library(self.hass).item(action["id"])
+            name = name or item["name"]
+            if item["action"].get("type") in ("playlist", "off"):
+                return await self.play(item["action"], duration=duration, origin=origin, name=name)
+        if t in ENGINE_TYPES and duration is None:
+            # A panel command: nothing to keep running.
+            await self.stop()
+            self.job_serial += 1
+            try:
+                await self._native(action)
+            except Exception as err:
+                self._changed(state="idle", job=None, error=str(err))
+                raise
+            self._changed(state="idle", job=None, origin=origin, item=name or _job_name(action), error=None)
+            return self.job_serial
+        repeat = duration is not None
+
+        async def work() -> None:
+            deadline = None if duration is None else monotonic() + duration
+            await self.run_action(action, deadline, repeat=repeat)
+
+        return await self.start(job or _job_name(action), work, origin=origin, item=name)
+
+    async def play_playlist(self, playlist: dict[str, Any], *, origin: str = "manual") -> int:
+        steps = list(playlist.get("steps") or [])
+        if not steps:
+            raise ValueError("the playlist is empty")
+        loop = bool(playlist.get("loop", True))
+        shuffle = bool(playlist.get("shuffle", False))
+        lib = library(self.hass)
+
+        async def work() -> None:
+            while True:
+                order = steps[:]
+                if shuffle:
+                    random.shuffle(order)
+                for step in order:
+                    try:
+                        item = lib.item(step["item"])
+                    except ValueError:
+                        continue  # deleted from the library meanwhile
+                    self._changed(item=f"{playlist['name']} · {item['name']}")
+                    action = item["action"]
+                    if action.get("type") in ("playlist", "off"):
+                        continue
+                    seconds = max(3.0, float(step.get("seconds", 30)))
+                    try:
+                        ok = await self.run_action(action, monotonic() + seconds, repeat=True)
+                    except (ValueError, PanelLinkError) as err:
+                        _LOGGER.warning("Playlist %s: %s failed: %s", playlist["name"], item["name"], err)
+                        self._changed(error=f"{item['name']}: {err}")
+                        ok = await self.wait(2)
+                    if not ok:
+                        return
+                if not loop:
+                    return
+
+        return await self.start(f"playlist {playlist['name']}", work, origin=origin, item=playlist["name"])
+
+    async def store_gif(self, action: dict[str, Any], slot: int, name: str | None = None) -> dict[str, Any]:
+        """Bake an action and store it in one of the panel's GIF slots (and show it)."""
+        action = resolve_item(self.hass, action)
+        if action["type"] not in BAKEABLE and action["type"] != "picture":
+            raise ValueError(f"{action['type']} cannot be stored on the panel")
+        await self.stop()
+        self.job_serial += 1
+        self._changed(state="uploading", job=f"store in slot {slot}", origin="manual", item=None, error=None)
+        try:
+            if action["type"] == "picture":
+                from .sources import _frames_for  # noqa: PLC0415
+
+                frames, durations = _frames_for(action, self.width, self.height), [1000]
+            else:
+                frames, durations = await self.hass.async_add_executor_job(
+                    bake_action, self.hass, action, self.width, self.height
+                )
+            result = await self.send_gif(frames, durations, slot=slot)
+        except Exception as err:
+            self._changed(state="idle", job=None, error=str(err))
+            raise
+        self._changed(state="idle", job=None, item=f"slot {slot}")
+
+        lib = self.hass.data[DOMAIN]["library"]
+        await lib.remember_slot(
+            self.address,
+            slot,
+            {
+                "name": name or action.get("name") or _describe(action),
+                "thumb": frame_to_b64(frames[0]),
+                "w": self.width,
+                "h": self.height,
+                "frames": len(frames),
+                "bytes": result.get("bytes"),
+            },
+        )
+        return result
+
+    async def delete_slot(self, slot: int) -> None:
+        await self.link.command(proto.delete_slot(slot))
+        await self.hass.data[DOMAIN]["library"].remember_slot(self.address, slot, None)
+
+    async def turn_off(self, *, origin: str = "manual") -> int:
+        await self.stop()
+        self.job_serial += 1
+        await self.link.set_power(False)
+        self.showing = "off"
+        self._changed(state="idle", job=None, origin=origin, item="off", error=None)
+        return self.job_serial
+
+    async def turn_on(self) -> None:
+        await self.link.set_power(True)
+        if self.showing == "off":
+            self.showing = None
+        self._changed()
+
+    async def set_brightness(self, brightness: int) -> None:
+        """The panel dims by itself: no re-upload needed."""
+        self.brightness = max(1, min(100, int(brightness)))
+        await self.link.command(proto.brightness(self.brightness))
+        self._changed()
+
+    async def set_orientation(self, value: int) -> None:
+        self.orientation = int(value) & 3
+        await self.link.command(proto.orientation(self.orientation))
+        self._changed()
+
+    async def timer(self, action: str) -> None:
+        await self.stop()
+        await self.link.command(proto.timer(action))
+        self.showing = "native"
+        self._changed(item=f"stopwatch {action}")
+
+    async def fill(self, rgb: tuple[int, int, int], *, origin: str = "manual") -> int:
+        """The whole panel in one colour (the light entity's colour)."""
+        frame = Canvas(self.width, self.height, rgb).to_bytes()
+        await self.stop()
+        self.job_serial += 1
+        await self.send(frame, force=True)
+        self._changed(state="idle", job=None, origin=origin, item="colour", error=None)
+        return self.job_serial
+
+    async def show_frames(self, frames: list[bytes], durations: list[int], w: int, h: int, *, job: str = "frames") -> int:
+        """Raw frames from the page or a service (fitted to the panel)."""
+        fitted = [fit_frame(f, w, h, self.width, self.height) for f in frames]
+        if len(fitted) == 1:
+            action = {"type": "picture", "frame": frame_to_b64(fitted[0]), "w": self.width, "h": self.height}
+        else:
+            action = {
+                "type": "animation",
+                "frames": [frame_to_b64(f) for f in fitted],
+                "durations": durations,
+                "loops": 0,
+                "w": self.width,
+                "h": self.height,
+            }
+        return await self.play(action, job=job)
+
+    async def speed_test(self, frames: int = 20) -> dict[str, Any]:
+        """Stream busy full-screen frames back to back and report the timing."""
+        from .effects import make_effect  # noqa: PLC0415
+
+        await self.stop()
+        effect = make_effect(next(iter(_test_effects())), {}, self.width, self.height, seed=3)
+        durations: list[float] = []
+        self._changed(state="testing", job="speed test", origin="manual", item=None)
+        try:
+            for n in range(frames):
+                frame = effect.render(n * 0.2).to_bytes()
+                t0 = monotonic()
+                await self.send(frame, force=True)
+                durations.append(monotonic() - t0)
+        except Exception as err:
+            self._changed(error=f"speed test: {err}")
+            raise
+        finally:
+            self._changed(state="idle", job=None)
+        avg = sum(durations) / len(durations)
+        return {
+            "frames": len(durations),
+            "avg_s": round(avg, 3),
+            "min_s": round(min(durations), 3),
+            "max_s": round(max(durations), 3),
+            "fps": round(1 / avg, 1) if avg else None,
+            "via": self.link.source,
+            "mtu": self.link.mtu,
+        }
+
+
+def _test_effects() -> list[str]:
+    from .effects import EFFECTS  # noqa: PLC0415
+
+    preferred = [e for e in ("plasma", "rainbow", "fire") if e in EFFECTS]
+    return preferred or list(EFFECTS)
+
+
+def _job_name(action: dict[str, Any]) -> str:
+    t = action.get("type")
+    if t == "effect":
+        return f"effect {action.get('effect')}"
+    if t == "gallery":
+        return f"picture {action.get('id')}"
+    if t == "slot":
+        return f"slot {action.get('slot')}"
+    if t == "nowplaying":
+        return "now playing"
+    if t == "native_clock":
+        return "panel clock"
+    return str(t)
+
+
+def _describe(action: dict[str, Any]) -> str:
+    kind = action.get("type", "")
+    detail = action.get("effect") or action.get("id") or action.get("text") or ""
+    return f"{kind} {detail}".strip()[:60]

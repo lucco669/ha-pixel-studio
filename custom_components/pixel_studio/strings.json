@@ -1,0 +1,98 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Pixel Studio",
+        "description": "Pick a panel Home Assistant hears over Bluetooth, or enter its address by hand.",
+        "menu_options": {
+          "pick": "Pick a panel in range",
+          "manual": "Enter the address by hand"
+        }
+      },
+      "confirm": {
+        "title": "Pixel Studio",
+        "description": "Set up {name}?"
+      },
+      "pick": {
+        "title": "Pixel Studio",
+        "description": "Only panels in range of a Bluetooth adapter or ESPHome Bluetooth proxy are listed.",
+        "data": {
+          "address": "Panel"
+        }
+      },
+      "manual": {
+        "title": "Pixel Studio",
+        "description": "Enter the panel's Bluetooth address (the iPixel Color app shows it; the panel is named LED_BLE_...). It connects as soon as a Bluetooth adapter or ESPHome Bluetooth proxy hears it; its real size is read then.",
+        "data": {
+          "address": "Bluetooth address",
+          "size": "Panel size"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This panel is already set up.",
+      "already_in_progress": "This panel is already being set up.",
+      "not_supported": "This device is not an iPixel Color LED panel."
+    },
+    "error": {
+      "bad_address": "Enter an address like 0B:15:33:66:5B:F2."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "idle": "Idle",
+          "playing": "Playing",
+          "uploading": "Uploading",
+          "testing": "Speed test"
+        }
+      },
+      "now_showing": {
+        "name": "Now showing"
+      }
+    },
+    "select": {
+      "text_mode": {
+        "name": "Text mode",
+        "state": {
+          "auto": "Auto",
+          "static": "Static pages",
+          "scroll": "Scroll"
+        }
+      },
+      "text_color": {
+        "name": "Text colour"
+      },
+      "orientation": {
+        "name": "Orientation",
+        "state": {
+          "0": "Normal",
+          "90": "90°",
+          "180": "180°",
+          "270": "270°"
+        }
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stop"
+      },
+      "clock": {
+        "name": "Show clock"
+      }
+    },
+    "text": {
+      "message": {
+        "name": "Message"
+      }
+    },
+    "switch": {
+      "schedule": {
+        "name": "Schedule"
+      }
+    }
+  }
+}
