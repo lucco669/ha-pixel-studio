@@ -86,9 +86,11 @@ device takes one.
 
 On the Device tab, or with the *Orientation* select and the *Mirror* switch:
 
-- **Orientation** turns every picture clockwise. iPixel panels turn by themselves
-  (0, 90, 180 or 270). Other devices are turned in software right before each picture
-  is sent: any angle when the device is square (the curtain), 0 or 180 otherwise.
+- **Orientation** turns every picture clockwise: 0, 90, 180 or 270 on every device.
+  Square iPixel panels turn by themselves; everything else is turned in software right
+  before each picture is sent. A quarter turn of a long device swaps its width and
+  height: a 64x16 screen (or two joined into 128x16) hung on its side draws as 16x64
+  (16x128), and what it shows starts again at that size.
 - **Mirror** swaps left and right, for a device seen from behind or hung back to front.
   It is always done in software, live frames and uploaded GIFs alike.
 

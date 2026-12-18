@@ -549,6 +549,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine.on_size = _size_learned
     engine.orientation = int(entry.options.get(CONF_ORIENTATION, 0)) & 3
     engine.mirror = bool(entry.options.get(CONF_MIRROR, False))
+    engine.apply_size()  # a long device hung on its side draws on a turned canvas
 
     @callback
     def _store_settings(**values: Any) -> None:

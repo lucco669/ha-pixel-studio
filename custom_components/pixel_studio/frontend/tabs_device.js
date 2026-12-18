@@ -63,7 +63,7 @@ export class DeviceTab extends Tab {
       <div class="field"><label>Brightness</label>${rangeHtml("dv_bri", { min: 1, max: 100, value: this.app.snapshot?.brightness ?? 50, unit: "%" })}</div>
       <div class="field"><label>Orientation</label>${segHtml("dv_rot", this._angles().map((a) => [String(a), `${a}°`]), this._orientation())}</div>
       <div class="field"><label>Mirror</label><label class="switch"><input type="checkbox" id="dv_mirror"><span></span></label></div>
-      <p class="hint">Hung upside down or seen from behind? Turn and mirror the pictures to match. ${caps.has("orientation") ? "The panel turns by itself; mirroring is done before each picture is sent." : "Every picture is turned before it is sent."} The preview here keeps showing the picture the way the room sees it. The device's own clocks, text, scenes and music mode can't be mirrored.</p>
+      <p class="hint">Hung upside down or seen from behind? Turn and mirror the pictures to match. ${caps.has("orientation") ? "The panel turns by itself where it can (a quarter turn of a panel that isn't square is done here); mirroring is done before each picture is sent." : "Every picture is turned before it is sent."} A quarter turn of a long screen swaps its width and height (128x16 hung on its side draws as 16x128), and what it shows starts again at the new size. The preview here keeps showing the picture the way the room sees it. The device's own clocks, text, scenes and music mode can't be mirrored.</p>
       <div class="row"><button class="sec" id="dv_blink"><ha-icon icon="mdi:flash-outline"></ha-icon>Blink to find it</button></div>`;
     const names = dev.scene_names || {};
     const scenes = caps.has("scenes")
