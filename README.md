@@ -118,8 +118,8 @@ or one of its attributes, or a template, and judges it by one of three rules:
 - **Template level**: a template that already says `ok`, `warn`, `err` or `none`.
 
 An entity that stays silent longer than a set number of minutes counts as no data. The
-board repaints only when a colour changes, and steps aside (switches itself off) when
-anything else starts on the device. Turn it on and off from the tab or with
+board repaints only when a colour changes, pauses while the device is switched off,
+and steps aside (switches itself off) when anything else starts on the device. Turn it on and off from the tab or with
 `switch.*_status_board`, whose attributes list every zone's level and the reason.
 Colours can be changed on the tab.
 

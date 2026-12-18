@@ -285,6 +285,10 @@ class StatusBoard:
         self.engine._push(force=True)
         if not self.enabled:
             return
+        if self.engine.showing == "off":
+            # Switched off: pause, and paint again when it comes back on.
+            self._painted = None
+            return
         # Something else took the device since the last paint: step aside.
         if self._serial is not None and self.engine.job_serial != self._serial and not force:
             _LOGGER.info("%s: status board off, the device now shows something else", self.engine.name)

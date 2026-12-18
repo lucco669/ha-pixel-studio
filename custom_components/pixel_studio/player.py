@@ -485,6 +485,9 @@ class PanelEngine:
         if self.showing == "off":
             self.showing = None
         self._changed()
+        if self.board is not None and self.board.enabled:
+            # The board only paused while the device was off: show it again.
+            await self.board.refresh(force=True)
 
     async def set_brightness(self, brightness: int) -> None:
         """Panels dim by themselves; other devices get the picture again (the driver knows)."""
