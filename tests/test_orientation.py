@@ -165,12 +165,14 @@ def test_mirror_twice_is_the_same_picture() -> None:
     assert canvas.orient_frame(canvas.orient_frame(f, 6, 3, 0, True), 6, 3, 0, True) == f
 
 
-def test_non_square_takes_half_turns_only() -> None:
+def test_non_square_frames_turn_a_quarter_into_their_other_shape() -> None:
     f = marker(32, 8)
-    out = canvas.orient_frame(f, 32, 8, 2)
-    assert pixel(out, 32, 31, 7) == RED
-    with pytest.raises(ValueError):
-        canvas.orient_frame(f, 32, 8, 1)
+    assert pixel(canvas.orient_frame(f, 32, 8, 2), 32, 31, 7) == RED
+    out = canvas.orient_frame(f, 32, 8, 1)  # 32x8 turned clockwise is 8x32
+    assert len(out) == 8 * 32 * 3
+    assert pixel(out, 8, 7, 0) == RED and pixel(out, 8, 7, 1) == GREEN
+    assert pixel(canvas.orient_frame(f, 32, 8, 3), 8, 0, 31) == RED
+    assert canvas.orient_frame(out, 8, 32, 3) == f
 
 
 # ------------------------------------------------------- the engine's send path
@@ -228,16 +230,53 @@ def test_gifs_are_turned_too() -> None:
     assert engine.last_frame == frames[0]
 
 
-def test_non_square_device_refuses_quarter_turns() -> None:
+def test_long_device_hung_on_its_side_draws_on_a_turned_canvas() -> None:
     engine, driver, stored = make_engine(3, 2)
-    assert engine.orientations() == [0, 2]
-    assert engine.snapshot()["orientations"] == [0, 180]
-    with pytest.raises(ValueError):
-        run(engine.set_orientation(1))
-    assert stored == {}
+    assert engine.orientations() == [0, 1, 2, 3]
+    run(engine.set_orientation(1))
+    assert stored == {"orientation": 1}
+    assert (engine.width, engine.height) == (2, 3)
+    assert engine.snapshot()["width"] == 2 and len(engine.last_frame) == 2 * 3 * 3
+    run(engine.send(frame(2, 3, {(0, 0): RED})))
+    assert len(driver.shown[-1]) == 3 * 2 * 3
+    assert pixel(driver.shown[-1], 3, 2, 0) == RED  # the room's top-left is the device's top-right
     run(engine.set_orientation(2))
-    run(engine.send(frame(3, 2, {(0, 0): RED})))
-    assert pixel(driver.shown[-1], 3, 2, 1) == RED
+    assert (engine.width, engine.height) == (3, 2)
+
+
+def test_panel_that_turns_itself_leaves_quarter_turns_of_a_long_panel_to_software() -> None:
+    engine, driver, _ = make_engine(64, 16, frozenset({base.CAP_ORIENTATION}))
+    run(engine.set_orientation(2))
+    assert driver.turned == [2] and (engine.width, engine.height) == (64, 16)
+    run(engine.set_orientation(3))
+    assert driver.turned == [2, 0] and (engine.width, engine.height) == (16, 64)
+    run(engine.send(frame(16, 64, {(0, 0): RED})))
+    assert pixel(driver.shown[-1], 64, 0, 15) == RED  # counter-clockwise: top-left goes to bottom-left
+
+
+def test_a_new_canvas_size_redraws_what_was_showing() -> None:
+    engine, driver, _ = make_engine(4, 2)
+    redone: list[tuple[int, int]] = []
+
+    async def redo() -> int:
+        redone.append((engine.width, engine.height))
+        engine.job_serial += 1
+        return engine.job_serial
+
+    engine._redo, engine.showing, engine.job_serial = redo, "picture", 7
+    run(engine.set_orientation(1))
+    assert redone == [(2, 4)]
+    assert engine.job_serial == 7  # still the scheduler's job
+
+
+def test_size_learned_reports_the_device_size_not_the_canvas() -> None:
+    engine, driver, _ = make_engine(32, 32)
+    engine.orientation = 1
+    seen: list[tuple[int, int]] = []
+    engine.on_size = lambda w, h: seen.append((w, h))
+    driver.width, driver.height = 64, 16
+    engine._link_changed()
+    assert seen == [(64, 16)] and (engine.width, engine.height) == (16, 64)
 
 
 def test_normal_sends_the_frame_unchanged() -> None:

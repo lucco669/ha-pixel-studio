@@ -613,7 +613,10 @@ async def ws_devices_add(hass, connection, msg):
     {
         vol.Required("type"): "pixel_studio/devices/identify",
         # A Bluetooth address, or the device id of a Wi-Fi device we already drive.
-        vol.Required("address"): vol.All(str, vol.Match(r"^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}|[0-9A-Za-z]{10,32})$")),
+        # Joined screens: the members' addresses joined by "+".
+        vol.Required("address"): vol.All(
+            str, vol.Match(r"^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}(\+[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}){0,3}|[0-9A-Za-z]{10,32})$")
+        ),
         vol.Optional("driver"): vol.In(list(DRIVERS)),
     }
 )
@@ -627,6 +630,15 @@ async def ws_devices_identify(hass, connection, msg):
     if address in _engines(hass):
         await _engines(hass)[address].identify()
         return {"ok": True}
+    for engine in _engines(hass).values():
+        member = getattr(engine.driver, "member", None)
+        found = member(address) if member else None
+        if found:  # one screen of joined screens: blink just that one over its own link
+            await engine.stop()
+            await found.identify()
+            if engine.showing == "picture":
+                await engine.send(engine.last_frame, force=True)
+            return {"ok": True}
     if not msg.get("driver") or ":" not in address:
         raise ValueError("Pixel Studio has no driver for this device")
     owner = other_owner(hass, address, msg["driver"])

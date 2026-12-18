@@ -151,13 +151,29 @@ def scan(hass: HomeAssistant, *, everything: bool = False) -> dict[str, Any]:
         entry["link"] = {k: facts.get(k) for k in ("connected", "source", "rssi", "error")}
         entry["transport"] = engine.driver.TRANSPORT
 
+    # Screens that are part of joined screens: held by that device, not addable on their own.
+    part_of: dict[str, str] = {}
+    for address, engine in ours.items():
+        for member in getattr(engine.driver, "members", ()):
+            part_of[member.address] = engine.name
+            names.setdefault(member.address, member.name)
+            entry = devices.setdefault(
+                member.address,
+                {"address": member.address, "name": "", "uuids": set(), "manufacturer_ids": set(), "heard": [], "connectable": True},
+            )
+            entry["name"] = entry["name"] or member.name
+            facts = member.facts()
+            entry["link"] = {k: facts.get(k) for k in ("connected", "source", "rssi", "error")}
+
     out: list[dict[str, Any]] = []
     for address, d in devices.items():
         name = d["name"] if d["name"] and d["name"].replace("-", ":").upper() != address else ""
         cls = DRIVERS.get(ours[address].driver.FAMILY.id) if address in ours else match(name, d["uuids"], d["manufacturer_ids"])
         known = None if cls else known_for(name)
-        owner = DOMAIN if address in ours else owners.get(address)
-        if cls:
+        owner = DOMAIN if address in ours or address in part_of else owners.get(address)
+        if address in part_of:
+            status = "added"
+        elif cls:
             status = "added" if address in ours else "supported"
         elif known and known.handled_by:
             status = "other"
@@ -186,6 +202,7 @@ def scan(hass: HomeAssistant, *, everything: bool = False) -> dict[str, Any]:
                 "best": best["source"] if best else None,
                 "link": d.get("link"),
                 "transport": d.get("transport", "bluetooth"),
+                "part_of": part_of.get(address),
                 "uuids": sorted(d["uuids"])[:6],
                 "manufacturer_ids": sorted(d["manufacturer_ids"])[:4],
             }

@@ -455,24 +455,23 @@ def orient_frame(frame: bytes, w: int, h: int, rotation: int = 0, mirror: bool =
     """The frame as it must be sent so a device hung this way shows it right.
 
     mirror swaps left and right first; rotation then turns the picture by
-    quarter turns clockwise (0-3). Quarter turns need a square frame.
+    quarter turns clockwise (0-3). A quarter turn of a w x h frame gives an
+    h x w frame (a 16x64 picture becomes 64x16 for a screen hung on its side).
     """
     rotation &= 3
     if len(frame) != w * h * 3:
         raise ValueError("frame size does not match")
     if not mirror and rotation == 0:
         return bytes(frame)
-    if rotation in (1, 3) and w != h:
-        raise ValueError("only a square picture can be turned a quarter")
     rows = [[frame[(y * w + x) * 3:(y * w + x) * 3 + 3] for x in range(w)] for y in range(h)]
     if mirror:
         rows = [row[::-1] for row in rows]
     if rotation == 2:
         rows = [row[::-1] for row in rows[::-1]]
     elif rotation == 1:  # clockwise: the left column becomes the top row
-        rows = [[rows[h - 1 - x][y] for x in range(w)] for y in range(h)]
+        rows = [[rows[h - 1 - x][y] for x in range(h)] for y in range(w)]
     elif rotation == 3:
-        rows = [[rows[x][w - 1 - y] for x in range(w)] for y in range(h)]
+        rows = [[rows[x][w - 1 - y] for x in range(h)] for y in range(w)]
     return b"".join(px for row in rows for px in row)
 
 

@@ -12,7 +12,8 @@ ESPHome Bluetooth proxy near the device.
 
 | Device | Phone app | Bluetooth name | What works |
 |---|---|---|---|
-| iPixel Color LED panels (16x16 to 448x32) | iPixel Color | `LED_BLE_*` | live frames (5 to 10 fps), GIFs it plays by itself, GIF slots, its own clocks, scoreboard, stopwatch, brightness, orientation |
+| iPixel Color LED panels (16x16 to 448x32), also Action's B.K. Light "LED fun screen" (64x16, item 3226274) | iPixel Color | `LED_BLE_*` | live frames (5 to 10 fps), GIFs it plays by itself, GIF slots, its own clocks, scoreboard, stopwatch, brightness, orientation |
+| Joined screens: 2 to 4 iPixel screens as one picture, side by side or stacked (the app's "double fun") | - | (its screens) | live frames, everything streamed (GIFs, clocks, text), brightness, power; Blink lights the screens red, green, blue, yellow in their order |
 | Hello Fairy 20x20 LED curtain | Hello Fairy | `Hello Fairy-*` | live frames (about 1 s for a full picture, faster when few pixels change), its 106 built-in scenes, music mode, solid colours |
 
 Recognised but not driven yet: CoolLED signs and flexible screens, LED name badges,
@@ -85,9 +86,11 @@ device takes one.
 
 On the Device tab, or with the *Orientation* select and the *Mirror* switch:
 
-- **Orientation** turns every picture clockwise. iPixel panels turn by themselves
-  (0, 90, 180 or 270). Other devices are turned in software right before each picture
-  is sent: any angle when the device is square (the curtain), 0 or 180 otherwise.
+- **Orientation** turns every picture clockwise: 0, 90, 180 or 270 on every device.
+  Square iPixel panels turn by themselves; everything else is turned in software right
+  before each picture is sent. A quarter turn of a long device swaps its width and
+  height: a 64x16 screen (or two joined into 128x16) hung on its side draws as 16x64
+  (16x128), and what it shows starts again at that size.
 - **Mirror** swaps left and right, for a device seen from behind or hung back to front.
   It is always done in software, live frames and uploaded GIFs alike.
 

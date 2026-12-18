@@ -8,7 +8,8 @@
         "menu_options": {
           "pick": "Pick a device in range",
           "manual": "Enter the address by hand",
-          "tuya": "Add Wi-Fi light panels or light bars (Tuya)"
+          "tuya": "Add Wi-Fi light panels or light bars (Tuya)",
+          "join": "Join two or more iPixel screens into one picture"
         }
       },
       "confirm": {
@@ -64,6 +65,24 @@
         "data_description": {
           "layout": "Example: 3 2 1 / 4 5 6, or auto"
         }
+      },
+      "join": {
+        "title": "Joined screens",
+        "description": "Pick the screens to show as one picture, like the app's double mode. Listed: iPixel screens a Bluetooth adapter or proxy hears now, and iPixel screens already set up here (their own entry is disabled, as a screen takes one connection at a time). Each screen keeps its own Bluetooth link, so every proxy needs a free connection slot per screen.",
+        "data": {
+          "members": "Screens"
+        }
+      },
+      "join_order": {
+        "title": "Joined screens",
+        "description": "How the screens hang and which one comes first. After saving, Blink on the device lights the first screen red, the second green, the third blue and the fourth yellow; if the order is wrong, change it here again (Reconfigure).",
+        "data": {
+          "arrangement": "Arrangement",
+          "screen_1": "First screen",
+          "screen_2": "Second screen",
+          "screen_3": "Third screen",
+          "screen_4": "Fourth screen"
+        }
       }
     },
     "abort": {
@@ -71,8 +90,9 @@
       "already_in_progress": "This device is already being set up.",
       "not_supported": "Pixel Studio has no driver for this device yet.",
       "in_use": "This device is already driven by the {owner} integration. Disable that entry first: the device takes one connection at a time.",
-      "not_reconfigurable": "Only Wi-Fi devices have settings to change here.",
-      "reconfigure_successful": "Saved. The device reconnects with the new settings."
+      "not_reconfigurable": "Only Wi-Fi devices and joined screens have settings to change here.",
+      "reconfigure_successful": "Saved. The device reconnects with the new settings.",
+      "no_screens": "Joining needs at least two iPixel screens that are switched on near a Bluetooth adapter or proxy (or already set up here)."
     },
     "error": {
       "bad_address": "Enter an address like 0B:15:33:66:5B:F2.",
@@ -83,7 +103,9 @@
       "too_many_panels": "The controller has fewer segments than the highest number in the layout.",
       "cannot_connect": "The device did not answer at this address. Check the IP and that it is online.",
       "wrong_key": "The device answered but rejected the key. Check the local key and protocol version.",
-      "no_paint": "The device answered, but it has no per-segment colour (data point 61). It is not a panel or strip controller Pixel Studio can drive."
+      "no_paint": "The device answered, but it has no per-segment colour (data point 61). It is not a panel or strip controller Pixel Studio can drive.",
+      "pick_screens": "Pick 2 to 4 screens.",
+      "same_screen": "Each place needs a different screen."
     }
   },
   "entity": {

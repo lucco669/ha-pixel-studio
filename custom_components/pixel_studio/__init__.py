@@ -34,6 +34,7 @@ from .const import (
     STATIC_URL,
 )
 from .drivers import DriverError, NotSupported
+from .drivers.joined import FAMILY as JOINED_FAMILY
 from .drivers import create as create_driver
 from .fetch import fetch_image
 from .font import FONTS
@@ -485,8 +486,36 @@ def other_owner(hass: HomeAssistant, address: str, family: str) -> str | None:
     return None
 
 
+JOINED = JOINED_FAMILY.id
+
 # Integrations that may hold the same devices.
 OWNERS = {"hello_fairy": ("curtain_studio", "hello_fairy_ble"), "tuya_panels": ("tuya_local",)}
+
+
+def joined_holder(hass: HomeAssistant, address: str, skip: str | None = None) -> ConfigEntry | None:
+    """The enabled joined-screens entry that has this screen as a member."""
+    address = address.upper()
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if e.disabled_by is not None or e.entry_id == skip or e.data.get(CONF_DRIVER) != JOINED:
+            continue
+        if any(str(m.get("address", "")).upper() == address for m in e.data.get("members") or ()):
+            return e
+    return None
+
+
+def _check_members(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """A joined entry's screens must not be held by anything else (one link per screen)."""
+    for m in entry.data.get("members") or ():
+        address = str(m["address"]).upper()
+        owner = other_owner(hass, address, m.get("driver") or "ipixel")
+        if owner:
+            raise ConfigEntryError(f"{address} is driven by the {owner} integration. Disable that entry first.")
+        for e in hass.config_entries.async_entries(DOMAIN):
+            if e.disabled_by is None and e.entry_id != entry.entry_id and str(e.data.get(CONF_ADDRESS, "")).upper() == address:
+                raise ConfigEntryError(f"{address} is also set up on its own as {e.title}. Disable that entry first.")
+        other = joined_holder(hass, address, skip=entry.entry_id)
+        if other:
+            raise ConfigEntryError(f"{address} is already part of {other.title}.")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -498,6 +527,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"{address} is already driven by the {owner} integration. Disable that entry first: "
             "the device takes one connection at a time."
         )
+    if family == JOINED:
+        _check_members(hass, entry)
+    else:
+        holder = joined_holder(hass, address)
+        if holder:
+            raise ConfigEntryError(f"{address} is part of {holder.title}. Disable that entry first, or remove this one.")
     driver = create_driver(hass, family, address, entry.title, dict(entry.data))
     engine = PanelEngine(hass, driver, entry.title)
     engines(hass)[address] = engine
@@ -515,6 +550,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine.on_size = _size_learned
     engine.orientation = int(entry.options.get(CONF_ORIENTATION, 0)) & 3
     engine.mirror = bool(entry.options.get(CONF_MIRROR, False))
+    engine.apply_size()  # a long device hung on its side draws on a turned canvas
 
     @callback
     def _store_settings(**values: Any) -> None:

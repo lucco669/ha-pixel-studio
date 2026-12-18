@@ -82,6 +82,7 @@ class OrientationSelect(EngineEntity, SelectEntity, RestoreEntity):
         last = await self.async_get_last_state()
         if last and last.state in ORIENTATIONS and ORIENTATIONS[last.state] in self.engine.orientations():
             self.engine.orientation = ORIENTATIONS[last.state]
+            self.engine.apply_size()
             if self.engine.on_settings is not None:
                 self.engine.on_settings(orientation=self.engine.orientation)
 

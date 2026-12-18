@@ -43,13 +43,18 @@ class PanelEngine:
         self.driver = driver
         self.address = driver.address
         self.name = name
+        # The canvas everything draws on: the picture as the room sees it. It is the
+        # device's own size, or that size turned (16x128 for a 128x16 device hung on
+        # its side) while a quarter turn is done in software.
         self.width, self.height = driver.width, driver.height
         # How the device hangs: quarter turns clockwise (0-3) and left-right mirror.
-        # Devices with CAP_ORIENTATION turn by themselves; for the rest, and for
-        # the mirror, every frame is turned in software right before it goes out.
-        # last_frame and the page always keep the picture as the room sees it.
+        # Square devices with CAP_ORIENTATION turn by themselves (others only by 180);
+        # for the rest, and for the mirror, every frame is turned in software right
+        # before it goes out. last_frame and the page always keep the room's view.
         self.orientation = 0
         self.mirror = False
+        # Starts the last picture or job again, drawn for a new canvas size.
+        self._redo: Callable[[], Awaitable[int]] | None = None
         # Called with the changed settings so the config entry can store them.
         self.on_settings: Callable[..., None] | None = None
         self.last_frame: bytes = bytes(self.width * self.height * 3)
@@ -92,16 +97,34 @@ class PanelEngine:
         return self.driver.has(cap)
 
     def orientations(self) -> list[int]:
-        """Quarter turns this device can take: any on its own or when square, else 0 and 180."""
-        if self.has(CAP_ORIENTATION) or self.width == self.height:
-            return [0, 1, 2, 3]
-        return [0, 2]
+        """Quarter turns this device can take: all of them (in software where it can't)."""
+        return [0, 1, 2, 3]
+
+    def _native_turn(self, rotation: int) -> bool:
+        """Whether the device turns the picture this way by itself."""
+        d = self.driver
+        return self.has(CAP_ORIENTATION) and (d.width == d.height or rotation in (0, 2))
+
+    def _room_size(self, rotation: int | None = None) -> tuple[int, int]:
+        rotation = self.orientation if rotation is None else rotation
+        d = self.driver
+        if rotation in (1, 3) and not self._native_turn(rotation):
+            return d.height, d.width
+        return d.width, d.height
+
+    @callback
+    def apply_size(self) -> bool:
+        """Follow the device's size and the orientation; True when the canvas changed."""
+        size = self._room_size()
+        if size == (self.width, self.height):
+            return False
+        self.width, self.height = size
+        self.last_frame = bytes(self.width * self.height * 3)
+        return True
 
     def _out(self, frame: bytes) -> bytes:
         """The frame as the device must get it (see orientation / mirror)."""
-        rotation = 0 if self.has(CAP_ORIENTATION) else self.orientation
-        if rotation not in self.orientations():
-            rotation = 0  # the device changed size since
+        rotation = 0 if self._native_turn(self.orientation) else self.orientation
         if not self.mirror and rotation == 0:
             return frame
         return orient_frame(frame, self.width, self.height, rotation, self.mirror)
@@ -110,11 +133,8 @@ class PanelEngine:
     @callback
     def _link_changed(self) -> None:
         d = self.driver
-        if (d.width, d.height) != (self.width, self.height):
-            self.width, self.height = d.width, d.height
-            self.last_frame = bytes(self.width * self.height * 3)
-            if self.on_size:
-                self.on_size(self.width, self.height)
+        if self.apply_size() and self.on_size:
+            self.on_size(d.width, d.height)  # the device's own size, as stored in the entry
         self._push(force=True)
 
     @callback
@@ -353,6 +373,7 @@ class PanelEngine:
                 return await self.play(item["action"], duration=duration, origin=origin, name=name)
         if t in ENGINE_TYPES and duration is None:
             # A panel command: nothing to keep running.
+            self._redo = None
             await self.stop()
             self.job_serial += 1
             try:
@@ -363,6 +384,7 @@ class PanelEngine:
             self._changed(state="idle", job=None, origin=origin, item=name or _job_name(action), error=None)
             return self.job_serial
         repeat = duration is not None
+        self._redo = lambda: self.play(action, duration=duration, job=job, origin=origin, name=name)
 
         async def work() -> None:
             deadline = None if duration is None else monotonic() + duration
@@ -371,6 +393,7 @@ class PanelEngine:
         return await self.start(job or _job_name(action), work, origin=origin, item=name)
 
     async def play_playlist(self, playlist: dict[str, Any], *, origin: str = "manual") -> int:
+        self._redo = lambda: self.play_playlist(playlist, origin=origin)
         steps = list(playlist.get("steps") or [])
         if not steps:
             raise ValueError("the playlist is empty")
@@ -469,19 +492,43 @@ class PanelEngine:
         self._changed()
 
     async def set_orientation(self, value: int) -> None:
-        """Quarter turns clockwise. The device turns by itself when it can, else every frame is turned."""
+        """Quarter turns clockwise. The device turns by itself when it can, else every frame is turned.
+
+        A quarter turn of a device that isn't square changes the canvas (128x16 becomes
+        16x128): the last picture or job then starts again, drawn for the new size.
+        """
         value = int(value)
         if value not in self.orientations():
-            raise ValueError(f"this {self.width}x{self.height} device can only be turned by 0 or 180 degrees")
+            raise ValueError("orientation is 0, 90, 180 or 270 degrees")
+        native = self._native_turn(value)
         if self.has(CAP_ORIENTATION):
-            await self.driver.set_orientation(value)
+            await self.driver.set_orientation(value if native else 0)
         changed = value != self.orientation
+        was_native = self._native_turn(self.orientation)
         self.orientation = value
         if self.on_settings is not None:
             self.on_settings(orientation=value)
+        if self.apply_size():
+            self._push(force=True)
+            await self._redraw()
+            return
         self._push(force=True)
-        if changed and not self.has(CAP_ORIENTATION):
+        if changed and not (native and was_native):
             await self._repaint()
+
+    async def _redraw(self) -> None:
+        """The canvas changed size: start the last picture or job again, else go dark."""
+        redo, running, showing = self._redo, self.running, self.showing
+        await self.stop()
+        if redo is not None and (running or showing in ("picture", "color")):
+            serial = self.job_serial
+            try:
+                await redo()
+            finally:
+                # The same job, redrawn: the scheduler keeps it as its own.
+                self.job_serial = serial
+        elif showing == "picture":
+            await self.send(self.last_frame, force=True)
 
     async def set_mirror(self, on: bool) -> None:
         """Swap left and right in every picture, for a device seen from behind."""
@@ -509,6 +556,7 @@ class PanelEngine:
     async def fill(self, rgb: tuple[int, int, int], *, origin: str = "manual") -> int:
         """The whole device in one colour (the light entity's colour)."""
         frame = Canvas(self.width, self.height, rgb).to_bytes()
+        self._redo = lambda: self.fill(rgb, origin=origin)
         await self.stop()
         self.job_serial += 1
         if self.has(CAP_SOLID):
