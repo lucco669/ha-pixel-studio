@@ -116,8 +116,6 @@ class IPixelDriver(Driver):
             "mtu": link.mtu,
             "uploads": link.uploads,
             "pipeline": link.pipeline,
-            "answers": dict(link.answers),
-            "odd": list(link.odd),
         }
 
     def diagnostics(self) -> dict[str, Any]:
