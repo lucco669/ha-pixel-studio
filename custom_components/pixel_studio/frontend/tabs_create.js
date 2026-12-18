@@ -109,7 +109,7 @@ class EffectsTab extends Tab {
           .map(
             (e) => `<button class="tile ${this.sel?.id === e.id ? "on" : ""}" data-id="${esc(e.id)}">
           <canvas></canvas>
-          <div class="corner">${e.loopable ? `<span class="tag smooth" title="Can play as a smooth GIF">gif</span>` : ""}</div>
+          <div class="corner">${e.loopable && this.app.caps.has("gif") ? `<span class="tag smooth" title="Can play as a smooth GIF">gif</span>` : ""}</div>
           <div class="t"><ha-icon icon="${esc(e.icon || "mdi:creation")}"></ha-icon><span>${esc(e.name)}</span></div>
           <div class="d">${esc(e.description)}</div>
           ${e.params?.length ? `<div class="tune"><ha-icon icon="mdi:tune-variant"></ha-icon>${e.params.length} setting${e.params.length > 1 ? "s" : ""}</div>` : ""}</button>`,
