@@ -1,9 +1,10 @@
-"""Switch: schedule on/off."""
+"""Switches: schedule on/off, mirrored pictures."""
 
 from __future__ import annotations
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -14,7 +15,7 @@ from .scheduler import SIGNAL_SCHEDULE
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
-    add([ScheduleSwitch(entry.runtime_data)])
+    add([ScheduleSwitch(entry.runtime_data), MirrorSwitch(entry.runtime_data)])
 
 
 class ScheduleSwitch(EngineEntity, SwitchEntity):
@@ -53,3 +54,27 @@ class ScheduleSwitch(EngineEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs) -> None:
         await self._scheduler.set_enabled(False)
         self.async_write_ha_state()
+
+
+class MirrorSwitch(EngineEntity, SwitchEntity):
+    """Swap left and right in every picture, for a device seen from behind."""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    _attr_icon = "mdi:flip-horizontal"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, engine) -> None:
+        super().__init__(engine, "mirror")
+
+    @property
+    def is_on(self) -> bool:
+        return self.engine.mirror
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.engine.set_mirror(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.engine.set_mirror(False)

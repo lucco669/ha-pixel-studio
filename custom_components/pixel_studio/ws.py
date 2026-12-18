@@ -320,7 +320,8 @@ async def ws_slot(hass, connection, msg):
         vol.Required("type"): "pixel_studio/native",
         PANEL: ANY_PANEL,
         vol.Required("command"): vol.In(
-            ["brightness", "power", "orientation", "clock", "scoreboard", "timer", "scene", "music", "identify", "color"]
+            ["brightness", "power", "orientation", "mirror", "clock", "scoreboard", "timer", "scene", "music",
+             "identify", "color"]
         ),
         vol.Optional("scene"): vol.All(int, vol.Range(1, 255)),
         vol.Optional("speed"): vol.Any(None, vol.All(int, vol.Range(0, 100))),
@@ -351,6 +352,8 @@ async def ws_native(hass, connection, msg):
     elif cmd == "orientation":
         v = str(value if value is not None else "0")
         await engine.set_orientation(ORIENTATIONS[v] if v in ORIENTATIONS else int(v) & 3)
+    elif cmd == "mirror":
+        await engine.set_mirror(value in (True, 1, "on", "true"))
     elif cmd == "clock":
         await engine.play(
             {"type": "native_clock", "style": msg.get("style", 1), "show_date": msg.get("show_date", True),

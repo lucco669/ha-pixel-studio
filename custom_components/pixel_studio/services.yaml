@@ -609,9 +609,15 @@ settings:
           unit_of_measurement: "%"
     orientation:
       name: Orientation
+      description: Turn every picture clockwise. Panels that rotate by themselves take any angle; other devices are turned in software, 90 and 270 only when square.
       selector:
         select:
           options: ["0", "90", "180", "270"]
+    mirror:
+      name: Mirror
+      description: Swap left and right in every picture, for a device seen from behind. The device's own clocks, text, scenes and music mode can't be mirrored.
+      selector:
+        boolean:
 
 stop:
   name: Stop
