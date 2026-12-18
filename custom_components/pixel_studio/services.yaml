@@ -1,42 +1,14 @@
-.panel: &panel
-  name: Panel
-  description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
-  example: light.pixel_panel_5bf2
-  selector:
-    entity:
-      integration: pixel_studio
-
-.duration: &duration
-  name: Duration
-  description: Seconds to show it (loops it). Leave empty to play it to its end.
-  selector:
-    number:
-      min: 1
-      max: 604800
-      unit_of_measurement: s
-      mode: box
-
-.playback: &playback
-  name: Playback
-  description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
-  default: stream
-  selector:
-    select:
-      options:
-        - label: Live
-          value: stream
-        - label: Smooth (stored on the panel)
-          value: native
-
-.color: &color
-  selector:
-    text:
-
 show_effect:
   name: Show effect
   description: Play an animated effect.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     effect:
       name: Effect
       required: true
@@ -48,28 +20,76 @@ show_effect:
       description: Effect settings, e.g. {"palette":"aurora","speed":60}.
       selector:
         object:
-    playback: *playback
-    duration: *duration
+    playback:
+      name: Playback
+      description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
+      default: stream
+      selector:
+        select:
+          options:
+          - label: Live
+            value: stream
+          - label: Smooth (stored on the panel)
+            value: native
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_picture:
   name: Show gallery picture
   description: Show one of the built-in pixel-art pictures.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     picture:
       name: Picture
       required: true
       example: cat
       selector:
         text:
-    playback: *playback
-    duration: *duration
+    playback:
+      name: Playback
+      description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
+      default: stream
+      selector:
+        select:
+          options:
+          - label: Live
+            value: stream
+          - label: Smooth (stored on the panel)
+            value: native
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_text:
   name: Show text
   description: Show or scroll a message.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     text:
       name: Text
       required: true
@@ -81,20 +101,29 @@ show_text:
       default: auto
       selector:
         select:
-          options: [auto, static, scroll]
+          options:
+          - auto
+          - static
+          - scroll
     font:
       name: Font
       default: normal
       selector:
         select:
-          options: [normal, small, tiny, big]
+          options:
+          - normal
+          - small
+          - tiny
+          - big
     color:
-      <<: *color
+      selector:
+        text:
       name: Colour
-      description: A name, #rrggbb or rainbow.
+      description: A name,
       default: white
     background:
-      <<: *color
+      selector:
+        text:
       name: Background
       default: black
     scale:
@@ -130,14 +159,38 @@ show_text:
         number:
           min: 0
           max: 1000
-    playback: *playback
-    duration: *duration
+    playback:
+      name: Playback
+      description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
+      default: stream
+      selector:
+        select:
+          options:
+          - label: Live
+            value: stream
+          - label: Smooth (stored on the panel)
+            value: native
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_image:
   name: Show image
   description: Show a picture or an animated GIF from a URL, /local/ or /media/ address, an allowed path or base64 data.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     url:
       name: URL
       example: /local/pixel/cat.gif
@@ -156,13 +209,20 @@ show_image:
       default: cover
       selector:
         select:
-          options: [cover, contain, stretch]
+          options:
+          - cover
+          - contain
+          - stretch
     rotate:
       name: Rotate
       default: 0
       selector:
         select:
-          options: ["0", "90", "180", "270"]
+          options:
+          - '0'
+          - '90'
+          - '180'
+          - '270'
     zoom:
       name: Zoom
       default: 1
@@ -211,14 +271,38 @@ show_image:
           max: 60
           step: 0.01
           unit_of_measurement: s
-    playback: *playback
-    duration: *duration
+    playback:
+      name: Playback
+      description: Live streams frames over Bluetooth; Smooth uploads a GIF once and the panel loops it by itself.
+      default: stream
+      selector:
+        select:
+          options:
+          - label: Live
+            value: stream
+          - label: Smooth (stored on the panel)
+            value: native
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_pixels:
   name: Show pixels
-  description: Paint every pixel, row by row (colour names, #rrggbb or [r, g, b]).
+  description: Paint every pixel, row by row (colour names,
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     pixels:
       name: Pixels
       required: true
@@ -236,43 +320,59 @@ show_clock:
   name: Show clock
   description: A clock face drawn by Home Assistant.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     style:
       name: Style
       default: big
       selector:
         text:
     hours_color:
-      <<: *color
+      selector:
+        text:
       name: Hours colour
       default: white
     minutes_color:
-      <<: *color
+      selector:
+        text:
       name: Minutes colour
       default: yellow
     accent_color:
-      <<: *color
+      selector:
+        text:
       name: Accent colour
       default: cyan
     background:
-      <<: *color
+      selector:
+        text:
       name: Background
       default: black
     seconds:
       name: Seconds
-      default: "off"
+      default: 'off'
       selector:
         select:
-          options: ["off", dot, fill]
+          options:
+          - 'off'
+          - dot
+          - fill
     lang:
       name: Language
       default: auto
       selector:
         select:
-          options: [auto, en, pl]
+          options:
+          - auto
+          - en
+          - pl
     target:
       name: Countdown target
-      example: "12-24"
+      example: 12-24
       selector:
         text:
     label:
@@ -289,13 +389,27 @@ show_clock:
       selector:
         entity:
           domain: sensor
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_home:
   name: Show Home screens
   description: Sensor values, graphs, gauges and icons, rotating every few seconds.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     screens:
       name: Screens
       required: true
@@ -310,17 +424,31 @@ show_home:
           min: 2
           max: 3600
           unit_of_measurement: s
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_live:
   name: Show live text
   description: Text from a template, redrawn every interval.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     template:
       name: Template
       required: true
-      example: "{{ states('sensor.outside_temperature') }}°"
+      example: '{{ states(''sensor.outside_temperature'') }}°'
       selector:
         template:
     mode:
@@ -328,19 +456,28 @@ show_live:
       default: auto
       selector:
         select:
-          options: [auto, static, scroll]
+          options:
+          - auto
+          - static
+          - scroll
     font:
       name: Font
       default: normal
       selector:
         select:
-          options: [normal, small, tiny, big]
+          options:
+          - normal
+          - small
+          - tiny
+          - big
     color:
-      <<: *color
+      selector:
+        text:
       name: Colour
       default: white
     background:
-      <<: *color
+      selector:
+        text:
       name: Background
       default: black
     interval:
@@ -351,13 +488,27 @@ show_live:
           min: 1
           max: 86400
           unit_of_measurement: s
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_now_playing:
   name: Show now playing
   description: The cover of what a media player plays, with progress, title or a spinning record.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     entity:
       name: Media player
       required: true
@@ -369,21 +520,47 @@ show_now_playing:
       default: art_progress
       selector:
         select:
-          options: [art, art_progress, art_title, vinyl, bars]
-    duration: *duration
+          options:
+          - art
+          - art_progress
+          - art_title
+          - vinyl
+          - bars
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_ai_usage:
   name: Show AI usage
   description: Claude and Codex plan limits (published by Agent Cube) and this month's API spend, page by page.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     pages:
       name: Pages
-      default: [claude, codex, spend]
+      default:
+      - claude
+      - codex
+      - spend
       selector:
         select:
           multiple: true
-          options: [claude, codex, both, spend]
+          options:
+          - claude
+          - codex
+          - both
+          - spend
     seconds:
       name: Seconds per page
       default: 8
@@ -410,13 +587,27 @@ show_ai_usage:
       selector:
         entity:
           domain: sensor
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_camera:
   name: Show camera
   description: Snapshots from a camera, refreshed every interval.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     entity:
       name: Camera
       required: true
@@ -436,14 +627,31 @@ show_camera:
       default: cover
       selector:
         select:
-          options: [cover, contain, stretch]
-    duration: *duration
+          options:
+          - cover
+          - contain
+          - stretch
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 show_web_image:
   name: Show web image
   description: A picture from an address, refreshed every interval (a weather radar, a webcam).
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     url:
       name: URL
       required: true
@@ -463,14 +671,31 @@ show_web_image:
       default: contain
       selector:
         select:
-          options: [cover, contain, stretch]
-    duration: *duration
+          options:
+          - cover
+          - contain
+          - stretch
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 play:
   name: Play library item or playlist
   description: Play something saved on the Pixel Studio page.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     item:
       name: Item
       description: Item name or id.
@@ -481,25 +706,53 @@ play:
       description: Playlist name or id.
       selector:
         text:
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 play_action:
   name: Play action
   description: Play any action, e.g. {"type":"effect","effect":"fire"}. See the README for the format.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     action:
       name: Action
       required: true
       selector:
         object:
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 store_gif:
   name: Store on the panel
   description: Bake a library item or action into a GIF and store it in one of the panel's slots.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     slot:
       name: Slot
       required: true
@@ -520,7 +773,13 @@ show_slot:
   name: Show stored GIF
   description: Play a GIF stored in one of the panel's slots.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     slot:
       name: Slot
       required: true
@@ -532,7 +791,13 @@ show_slot:
 delete_slot:
   name: Delete stored GIF
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     slot:
       name: Slot
       required: true
@@ -545,7 +810,13 @@ panel_clock:
   name: Panel's own clock
   description: The clock built into the panel (keeps running without Home Assistant).
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     style:
       name: Style
       default: 1
@@ -568,7 +839,13 @@ scoreboard:
   name: Scoreboard
   description: The panel's own two-player scoreboard.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     p1:
       name: Left score
       default: 0
@@ -588,31 +865,50 @@ stopwatch:
   name: Stopwatch
   description: The panel's own stopwatch.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     command:
       name: Command
       required: true
       selector:
         select:
-          options: [start, pause, stop]
+          options:
+          - start
+          - pause
+          - stop
 
 settings:
   name: Settings
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     brightness:
       name: Brightness
       selector:
         number:
           min: 1
           max: 100
-          unit_of_measurement: "%"
+          unit_of_measurement: '%'
     orientation:
       name: Orientation
       description: Turn every picture clockwise. Panels that rotate by themselves take any angle; other devices are turned in software, 90 and 270 only when square.
       selector:
         select:
-          options: ["0", "90", "180", "270"]
+          options:
+          - '0'
+          - '90'
+          - '180'
+          - '270'
     mirror:
       name: Mirror
       description: Swap left and right in every picture, for a device seen from behind. The device's own clocks, text, scenes and music mode can't be mirrored.
@@ -623,19 +919,37 @@ stop:
   name: Stop
   description: Stop what is playing (the panel keeps the last picture).
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
 
 identify:
   name: Identify
   description: Blink the device so you can tell which one it is, then show its picture again.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
 
 show_scene:
   name: Show a built-in scene
   description: Run one of the device's own animations (devices that have them, such as Hello Fairy curtains).
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     scene:
       name: Scene
       required: true
@@ -651,13 +965,27 @@ show_scene:
         number:
           min: 0
           max: 100
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 music_mode:
   name: Music mode
   description: React to sound with the device's own microphone (devices that have one).
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     mode:
       name: Mode
       default: 1
@@ -691,7 +1019,15 @@ music_mode:
       default: true
       selector:
         boolean:
-    duration: *duration
+    duration:
+      name: Duration
+      description: Seconds to show it (loops it). Leave empty to play it to its end.
+      selector:
+        number:
+          min: 1
+          max: 604800
+          unit_of_measurement: s
+          mode: box
 
 resume_schedule:
   name: Resume schedule
@@ -701,7 +1037,13 @@ speed_test:
   name: Speed test
   description: Stream busy frames and report how fast the link is.
   fields:
-    panel: *panel
+    panel:
+      name: Panel
+      description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
+      example: light.pixel_panel_5bf2
+      selector:
+        entity:
+          integration: pixel_studio
     frames:
       name: Frames
       default: 20
