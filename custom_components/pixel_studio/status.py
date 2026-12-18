@@ -9,6 +9,7 @@ and switches itself off when something else takes over the device.
 from __future__ import annotations
 
 import logging
+from time import monotonic
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -42,6 +43,10 @@ RECHECK = timedelta(seconds=30)
 MAX_CELLS = 64
 MAX_CHECKS = 8
 JOB = "status board"
+# Devices with a switch-off timer go dark this long after the last update, so a board that
+# Home Assistant stopped updating never shows old colours. Long enough for a restart.
+KEEPALIVE_S = 300
+KEEPALIVE_EVERY_S = 60
 
 
 def _num(v: Any) -> float | None:
@@ -132,6 +137,8 @@ class StatusBoard:
         self._serial: int | None = None
         self._unsubs: list = []
         self._templates: dict[str, Template] = {}
+        self._kept_at = 0.0
+        self._keeping = False
 
     # ------------------------------------------------------------------ grid
     @property
@@ -169,10 +176,27 @@ class StatusBoard:
             unsub()
         self._unsubs.clear()
 
+    async def _keepalive(self, on: bool) -> None:
+        """Renew (or cancel) the device's switch-off timer."""
+        now = monotonic()
+        if on and self._keeping and now - self._kept_at < KEEPALIVE_EVERY_S:
+            return
+        if not on and not self._keeping:
+            return
+        try:
+            supported = await self.engine.driver.keepalive(KEEPALIVE_S if on else 0)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("%s: switch-off timer not set: %s", self.engine.name, err)
+            return
+        self._keeping = bool(on and supported)
+        self._kept_at = now
+
     async def set_config(self, config: dict[str, Any]) -> None:
         self.config = validate_board(config)
         self._templates.clear()
         self._store()
+        if not self.enabled:
+            await self._keepalive(False)
         self.start()
         if not self.enabled:
             self.results = self.evaluate()
@@ -296,16 +320,20 @@ class StatusBoard:
             self._store()
             self.stop()
             self._serial = None
+            await self._keepalive(False)
             self.engine._push(force=True)
             return
         levels = [c["level"] for c in self.results]
         if not force and levels == self._painted:
+            await self._keepalive(True)
             return
         try:
             self._serial = await self.engine.show_frames(
                 [self.frame(levels)], [1000], self.engine.width, self.engine.height, job=JOB, name="Status board"
             )
             self._painted = levels
+            self._kept_at = 0.0
+            await self._keepalive(True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("%s: status board could not paint: %s", self.engine.name, err)
             self._painted = None

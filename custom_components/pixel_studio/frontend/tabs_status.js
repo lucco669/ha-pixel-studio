@@ -142,7 +142,7 @@ export class StatusTab extends Tab {
   _render() {
     this.$("#st_on").checked = !!this.cfg.enabled;
     this.$("#st_hint").textContent = this.cfg.enabled
-      ? "Starting anything else on this device turns the board off."
+      ? "Starting anything else on this device turns the board off. Wi-Fi panels and bars go dark 5 minutes after Home Assistant stops updating them, so old colours never stay up."
       : "Off: the zones below still show what they would display.";
     this.$("#st_size").innerHTML = this.matrix
       ? `<div class="st-row"><span>Tiles</span><select id="st_cols">${[1, 2, 3, 4, 5, 6].map((n) => `<option ${n === this._cols ? "selected" : ""}>${n}</option>`).join("")}</select> across, <select id="st_rows">${[1, 2, 3, 4].map((n) => `<option ${n === this._rows ? "selected" : ""}>${n}</option>`).join("")}</select> down</div>`

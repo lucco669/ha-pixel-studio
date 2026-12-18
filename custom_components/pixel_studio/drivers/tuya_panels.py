@@ -31,6 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 DP_POWER = "20"
 DP_MODE = "21"
 DP_PAINT = "61"
+DP_COUNTDOWN = "26"  # seconds until the controller switches itself off (0 = never)
 PAINT_DP_ID = 61
 
 # Paint data (raw, base64 in JSON): version, dimmer mode, effect, segment count, action, HSV, selection.
@@ -339,6 +340,13 @@ class TuyaPanelsDriver(Driver):
         for hsv, panels in sorted(groups.items(), key=lambda kv: -len(kv[1])):
             for start in range(0, len(panels), MAX_LIST):
                 await self._paint(hsv, sorted(panels[start : start + MAX_LIST]))
+
+    async def keepalive(self, seconds: int) -> bool:
+        try:
+            await self.link.set_dps({DP_COUNTDOWN: max(0, int(seconds))})
+        except TuyaLinkError as err:
+            raise DriverError(str(err)) from err
+        return True
 
     async def set_power(self, on: bool) -> None:
         await self.link.set_dps({DP_POWER: bool(on)}, echo=DP_POWER)

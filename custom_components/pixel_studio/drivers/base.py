@@ -160,6 +160,14 @@ class Driver:
         """1-100. Drivers without CAP_BRIGHTNESS apply it with the next picture (or re-send)."""
         self.brightness = max(1, min(100, int(level)))
 
+    async def keepalive(self, seconds: int) -> bool:
+        """Switch off by itself unless told again within `seconds` (0 cancels).
+
+        Lets a status board go dark when Home Assistant stops updating it, instead of
+        showing old colours. False: the device has no such timer.
+        """
+        return False
+
     async def identify(self) -> None:
         """Make the device easy to spot (a short flash)."""
         raise NotSupported("this device cannot blink")
