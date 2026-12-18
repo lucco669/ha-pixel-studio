@@ -25,8 +25,8 @@ def _label(info: BluetoothServiceInfoBleak, cls: type[Driver]) -> str:
 
 
 def title_for(cls: type[Driver], address: str, name: str | None = None) -> str:
-    tail = (name if name and name != address else address.replace(":", ""))[-4:].upper()
-    return f"{cls.FAMILY.title} {tail}"
+    """"Pixel panel 5BF2": the family and the end of the address (names often end in padding)."""
+    return f"{cls.FAMILY.title} {address.replace(':', '')[-4:].upper()}"
 
 
 def _owner(hass, address: str, family: str) -> str | None:

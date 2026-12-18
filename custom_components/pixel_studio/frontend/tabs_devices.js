@@ -143,7 +143,9 @@ export class DevicesTab extends Tab {
             if (x.status === "added") btns.push(`<button class="sec" data-op="open" data-addr="${esc(x.address)}"><ha-icon icon="mdi:arrow-right"></ha-icon>Open</button>`);
             return `<div class="dv-dev"><div><span class="nm">${esc(x.name || "(no name)")}</span><span class="badge ${cls}">${label}${owner}</span>
                 <div class="sub">${fam ? fam + " · " : ""}${esc(x.address)}${x.connectable ? "" : " · not connectable"}</div></div>
-              <div class="btns">${btns.join("")}</div><div class="heard">${heard}</div></div>`;
+              <div class="btns">${btns.join("")}</div><div class="heard">${heard}</div>${
+                x.status === "in_use" ? `<div class="sub" style="grid-column:1 / -1">To move it to Pixel Studio, disable its ${esc(x.owner)} entry in Settings, Devices &amp; services; it then shows Add here.</div>` : ""
+              }</div>`;
           })
           .join("")
       : `<div class="hint">${this.filter === "mine" ? "No supported device heard right now. Switch it on near a proxy, or look at All named." : "Nothing heard."}</div>`;

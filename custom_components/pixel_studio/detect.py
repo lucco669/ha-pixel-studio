@@ -6,6 +6,7 @@ and connection slots); it never connects to anything by itself.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -110,7 +111,7 @@ def scan(hass: HomeAssistant, *, everything: bool = False) -> dict[str, Any]:
         scanners.append(
             {
                 "source": source,
-                "name": scanner.name,
+                "name": re.sub(r"\s*\([0-9A-Fa-f:]{17}\)$", "", scanner.name or source),
                 "connectable": scanner.connectable,
                 "scanning": bool(getattr(scanner, "scanning", True)),
                 "last_detection_s": last,

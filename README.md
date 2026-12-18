@@ -1,12 +1,30 @@
-# Pixel Studio for iPixel LED panels
+# Pixel Studio
 
-A Home Assistant integration for the cheap Bluetooth RGB LED pixel panels sold on
-AliExpress and elsewhere that work with the **iPixel Color** app (they show up as
-`LED_BLE_xxxxxxxx`). 16x16, 32x32, 64x64, 32x16, 64x16, 96x16, 128x32 and the other
-sizes the protocol knows are supported; the panel tells Pixel Studio its size.
+One Home Assistant studio for cheap LED gadgets: pixel panels, LED curtains and
+(soon) strips, flexible screens and more. Effects, text, clocks, home screens,
+drawings and schedules are shared; each device gets a driver that speaks its own
+protocol, so everything you make plays on every device.
 
 Everything runs locally over Home Assistant's Bluetooth: a USB adapter or an
-ESPHome Bluetooth proxy near the panel.
+ESPHome Bluetooth proxy near the device.
+
+## Supported devices
+
+| Device | Phone app | Bluetooth name | What works |
+|---|---|---|---|
+| iPixel Color LED panels (16x16 to 448x32) | iPixel Color | `LED_BLE_*` | live frames (5 to 10 fps), GIFs it plays by itself, GIF slots, its own clocks, scoreboard, stopwatch, brightness, orientation |
+| Hello Fairy 20x20 LED curtain | Hello Fairy | `Hello Fairy-*` | live frames (about 1 s for a full picture, faster when few pixels change), its 106 built-in scenes, music mode, solid colours |
+
+Recognised but not driven yet: CoolLED signs and flexible screens, LED name badges,
+ELK-BLEDOM, Triones, Zengge / Magic Home and SP-series strip controllers.
+
+## Finding devices
+
+The **Devices** tab lists every Bluetooth adapter and ESPHome proxy, how many
+connection slots each has free, and every device each of them hears, with its signal
+strength. Supported devices get **Add** and **Blink** buttons; devices another
+integration already drives are marked so two integrations never fight over one
+Bluetooth link.
 
 ## What it can show
 
@@ -24,11 +42,12 @@ ESPHome Bluetooth proxy near the panel.
   radar), refreshed every few seconds.
 - **Images and GIFs**: upload, fit, zoom, rotate and colour-tune, then play.
 - **Drawing**: a pixel editor with frames, onion skin, fill, mirror drawing and undo.
-- **The panel's own features**: brightness, power, orientation, its built-in clocks,
-  scoreboard, stopwatch and GIF slots.
+- **The device's own features**: whatever it has, such as brightness, orientation,
+  built-in clocks, scoreboard, stopwatch and GIF slots (iPixel), or built-in scenes,
+  music mode and solid colours (Hello Fairy).
 - **Library, playlists and a weekly schedule** (sunrise/sunset aware).
 
-## Live or smooth
+## Live or smooth (iPixel panels)
 
 Pixel Studio can play things two ways:
 
@@ -45,27 +64,29 @@ Pixel Studio can play things two ways:
 
 1. HACS → Integrations → three dots → Custom repositories → add this repository as an
    *Integration*, install **Pixel Studio**, restart Home Assistant.
-2. The panel is discovered over Bluetooth; confirm it under Settings → Devices &
-   services. Or add it by hand (Add integration → Pixel Studio) and enter its
-   Bluetooth address: that works before any adapter hears it, and it connects as
-   soon as one does.
-3. Open **Pixel Studio** in the sidebar.
+2. Open **Pixel Studio** in the sidebar: the Devices tab shows what is in range, with
+   an Add button. Devices are also discovered under Settings → Devices & services, or
+   can be added by hand (Add integration → Pixel Studio) with their Bluetooth address.
 
-Close the iPixel Color app on your phone: the panel accepts one connection at a time.
+Close the device's phone app: these devices accept one connection at a time. A
+Hello Fairy curtain already set up in Curtain Studio or Hello Fairy BLE must be
+disabled there first.
 
 ### No Bluetooth near the panel?
 
 Any ESP32 running ESPHome's Bluetooth proxy will do. A ready config is in
-[`esphome/pixel-bt-proxy.yaml`](esphome/pixel-bt-proxy.yaml); keep it within a few
-metres of the panel.
+[`esphome/bt-proxy.example.yaml`](esphome/bt-proxy.example.yaml); keep it within a few
+metres of the device. Each proxy holds 3 connections by default, and every streaming
+device takes one.
 
 ## Entities
 
-- `light.*`: power, brightness (the panel dims itself), a solid colour and every effect.
+- `light.*`: power, brightness, a solid colour and every effect (plus the built-in
+  scenes on devices that have them).
 - `sensor.*_status` and `sensor.*_now_showing`.
 - `text.*_message`: type a message to show it, styled by the *Text mode* and
   *Text colour* selects.
-- `select.*_orientation`, `button.*_stop`, `button.*_show_clock`, `switch.*_schedule`.
+- `select.*_orientation` (panels that rotate), `button.*_stop`, `button.*_show_clock`, `switch.*_schedule`.
 
 ## Actions
 
@@ -73,7 +94,8 @@ metres of the panel.
 `show_clock`, `show_home`, `show_live`, `show_now_playing`, `show_camera`,
 `show_web_image`, `play`, `play_action`, `store_gif`, `show_slot`, `delete_slot`,
 `panel_clock`, `scoreboard`, `stopwatch`, `settings`, `stop`, `resume_schedule`,
-`speed_test`.
+`speed_test`, `identify`, `show_scene`, `music_mode`. Device features a device lacks
+are refused with a clear message.
 
 ```yaml
 action: pixel_studio.show_now_playing
@@ -122,6 +144,8 @@ Services, the library, playlists, the schedule and the page share one format:
 | `slot` | `slot` |
 | `native_clock` | `style` (0-8), `show_date`, `format_24` |
 | `scoreboard` | `p1`, `p2` |
+| `scene` | `scene`, `speed` (built-in scenes) |
+| `music` | `mode` (1-4), `sensitivity`, `hue`, `saturation`, `auto` |
 | `item`, `playlist` | `id` (or name) |
 | `off` | |
 
@@ -129,9 +153,10 @@ Colours are names (`white`, `amber`, `sky`...), `#rrggbb`, `[r, g, b]` or `rainb
 
 ## Credits
 
-The panel protocol is documented by [pypixelcolor](https://github.com/lucagoc/pypixelcolor)
-by lucagoc (MIT licence); Pixel Studio has its own implementation of it.
-Pixel Studio is a sibling of [Curtain Studio](https://github.com/lucco669/ha-curtain-studio).
+The iPixel protocol is documented by [pypixelcolor](https://github.com/lucagoc/pypixelcolor)
+by lucagoc (MIT licence); Pixel Studio has its own implementation of it. The Hello
+Fairy driver shares its protocol code with
+[Curtain Studio](https://github.com/lucco669/ha-curtain-studio) (same author).
 
 ## Licence
 
