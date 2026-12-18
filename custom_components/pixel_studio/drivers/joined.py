@@ -7,16 +7,25 @@ same time. Members sit side by side ("row", left to right) or stacked
 
 The entry's address is the members' addresses joined by "+" (sorted, so it
 stays the same when the order changes).
+
+Every member has its own feed: the newest piece waits there and the feed sends it
+when the member is free. A member that is reconnecting or failing does not hold
+the others back; it keeps retrying in the background with the newest piece and
+catches up when it is back.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 
 from .base import CAP_BRIGHTNESS, Driver, DriverError, Family
+
+_LOGGER = logging.getLogger(__name__)
 
 ROW = "row"
 COLUMN = "column"
@@ -26,6 +35,20 @@ SEPARATOR = "+"
 
 # Shown one per member while blinking, so people can see which screen is first.
 MARKS = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+
+# A single picture waits this long for every member that is keeping up; once one
+# member has it, the others get GRACE_S more before the picture counts as shown.
+PICTURE_WAIT_S = 60.0
+LIVE_WAIT_S = 3.0
+GRACE_S = 2.0
+LIVE_GRACE_S = 0.6
+RETRY_MAX_S = 20.0
+# A member that keeps failing to connect while the others are connected: seen on an
+# ESPHome proxy that held two of the screens and refused the third until all links were
+# dropped and made again. Every REGROUP_EVERY failures (at most every REGROUP_S) the
+# others drop their links too, so they all connect afresh.
+REGROUP_EVERY = 4
+REGROUP_S = 120.0
 
 FAMILY = Family(
     id="joined",
@@ -77,6 +100,119 @@ def cut(frame: bytes, width: int, height: int, box: tuple[int, int, int, int]) -
     return b"".join(rows)
 
 
+class Feed:
+    """The newest piece for one member and the task that sends it."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        driver: Driver,
+        recovered: Callable[[Driver], Any],
+        stuck: Callable[[Driver], Any] | None = None,
+    ) -> None:
+        self.hass = hass
+        self.driver = driver
+        self._recovered = recovered
+        self._stuck = stuck
+        self.piece: bytes | None = None
+        self.live = False
+        self.serial = 0  # of the newest piece handed in
+        self.sent = 0  # serial of the last piece the member took
+        self.failures = 0  # in a row; 0 = keeping up
+        self.error: str | None = None
+        self.task: asyncio.Task | None = None
+        self._waiters: list[tuple[int, asyncio.Future[bool]]] = []
+
+    @property
+    def busy(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    @property
+    def healthy(self) -> bool:
+        return self.failures == 0
+
+    def put(self, piece: bytes, live: bool) -> asyncio.Future[bool]:
+        """Hand in the newest piece; the future says whether the member took it (or a newer one)."""
+        self.serial += 1
+        self.piece, self.live = piece, live
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._waiters.append((self.serial, fut))
+        if not self.busy:
+            self.task = self.hass.async_create_background_task(
+                self._run(), name=f"pixel_studio feed {self.driver.address}"
+            )
+        return fut
+
+    def _settle(self, serial: int, ok: bool) -> None:
+        keep = []
+        for s, fut in self._waiters:
+            if s <= serial:
+                if not fut.done():
+                    fut.set_result(ok)
+            else:
+                keep.append((s, fut))
+        self._waiters = keep
+
+    async def _run(self) -> None:
+        while self.piece is not None:
+            piece, live, serial = self.piece, self.live, self.serial
+            self.piece = None
+            try:
+                await self.driver.show(piece, live=live and self.failures == 0)
+            except DriverError as err:
+                self.failures += 1
+                self.error = str(err)
+                _LOGGER.debug("Joined member %s failed (%d): %s", self.driver.address, self.failures, err)
+                self._settle(serial, False)
+                if self.piece is None:  # nothing newer: try this one again
+                    self.piece, self.live, self.serial = piece, False, serial
+                self.driver.notify()
+                if self._stuck is not None and self.failures % REGROUP_EVERY == 0 and not self.driver.connected:
+                    try:
+                        if await self._stuck(self.driver):
+                            continue  # everyone dropped their links: try again at once
+                    except DriverError as err:
+                        _LOGGER.debug("Regroup for %s: %s", self.driver.address, err)
+                await asyncio.sleep(min(RETRY_MAX_S, 1.0 * 2 ** min(self.failures - 1, 5)))
+                continue
+            was_failing = self.failures > 0
+            self.failures, self.error, self.sent = 0, None, serial
+            self._settle(serial, True)
+            if was_failing:
+                _LOGGER.info("Joined member %s is back", self.driver.address)
+                try:
+                    await self._recovered(self.driver)
+                except DriverError as err:
+                    _LOGGER.debug("Restoring %s: %s", self.driver.address, err)
+                self.driver.notify()
+
+    async def stop(self) -> None:
+        self.piece = None
+        if self.busy:
+            self.task.cancel()
+            try:
+                await self.task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        self.task = None
+        self._settle(self.serial, False)
+
+
+async def _gather_with_grace(futs: list[asyncio.Future[bool]], timeout: float, grace: float) -> list[bool | None]:
+    """Wait for all futures, but at most `grace` after the first one succeeded (None = still going)."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    pending = set(futs)
+    while pending:
+        left = end - loop.time()
+        if left <= 0:
+            break
+        _done, pending = await asyncio.wait(pending, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        if any(f.done() and f.result() for f in futs):
+            end = min(end, loop.time() + grace)
+    return [f.result() if f.done() else None for f in futs]
+
+
 class JoinedDriver(Driver):
     FAMILY = FAMILY
     # Native GIFs, slots and the screens' own clocks would run on each screen apart,
@@ -99,6 +235,9 @@ class JoinedDriver(Driver):
             member = create(hass, spec.get("driver") or "ipixel", spec["address"], f"{name} {i + 1}", size)
             member.add_listener(self._member_changed)
             self.members.append(member)
+        self.feeds = [Feed(hass, m, self._restore, self._regroup) for m in self.members]
+        self._power: bool | None = None
+        self._regrouped_at: float | None = None
         self._boxes: list[tuple[int, int, int, int]] = []
         self._layout()
 
@@ -128,11 +267,13 @@ class JoinedDriver(Driver):
             m.start()
 
     async def stop(self) -> None:
+        await asyncio.gather(*(f.stop() for f in self.feeds), return_exceptions=True)
         await asyncio.gather(*(m.stop() for m in self.members), return_exceptions=True)
 
     @property
     def available(self) -> bool:
-        return all(m.available for m in self.members)
+        # One screen out of reach must not make the pair unavailable: the rest still shows.
+        return any(m.available or m.connected for m in self.members)
 
     @property
     def connected(self) -> bool:
@@ -146,7 +287,10 @@ class JoinedDriver(Driver):
         return True if all(s is True for s in states) else None
 
     def facts(self) -> dict[str, Any]:
-        parts = [{"address": m.address, **m.facts()} for m in self.members]
+        parts = [
+            {"address": m.address, **m.facts(), **({"error": f.error} if f.error else {}), "catching_up": not f.healthy}
+            for m, f in zip(self.members, self.feeds, strict=True)
+        ]
         rssi = [p["rssi"] for p in parts if p.get("rssi") is not None]
         return {
             "available": self.available,
@@ -179,17 +323,67 @@ class JoinedDriver(Driver):
         return [cut(frame, self.width, self.height, box) for box in self._boxes]
 
     async def show(self, frame: bytes, *, live: bool = False) -> None:
-        await self._all([m.show(p, live=live) for m, p in zip(self.members, self.pieces(frame), strict=True)])
+        """Hand each member its piece. Waits for the members that keep up, never for one that
+        is failing (it retries with the newest piece by itself); fails only when none takes it."""
+        waited: list[asyncio.Future[bool]] = []
+        for feed, piece in zip(self.feeds, self.pieces(frame), strict=True):
+            fut = feed.put(piece, live)
+            # Wait for every member that keeps up, so the halves stay in step; a slow one
+            # holds the stream back at most the grace time, then gets the newest piece.
+            if feed.healthy:
+                waited.append(fut)
+        if waited:
+            results = await _gather_with_grace(
+                waited, LIVE_WAIT_S if live else PICTURE_WAIT_S, LIVE_GRACE_S if live else GRACE_S
+            )
+            if any(results) or None in results:
+                return
+        if any(f.healthy for f in self.feeds):
+            return
+        raise DriverError(next((f"{f.driver.address}: {f.error}" for f in self.feeds if f.error), "no screen took the picture"))
 
     async def flush(self) -> None:
-        await self._all([m.flush() for m in self.members])
+        await self._some([m.flush() for m, f in zip(self.members, self.feeds, strict=True) if f.healthy])
+
+    async def _some(self, calls: list[Any]) -> None:
+        """Like _all, but fails only when every call failed (a screen that is down catches up later)."""
+        if not calls:
+            return
+        results = await asyncio.gather(*calls, return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors and len(errors) == len(results):
+            err = errors[0]
+            if isinstance(err, DriverError):
+                raise err
+            raise DriverError(str(err) or type(err).__name__) from err
+
+    async def _regroup(self, stuck: Driver) -> bool:
+        """`stuck` cannot connect while the others are connected: they all drop their links."""
+        loop = asyncio.get_running_loop()
+        if self._regrouped_at is not None and loop.time() - self._regrouped_at < REGROUP_S:
+            return False
+        others = [m for m in self.members if m is not stuck and m.connected]
+        if not others:
+            return False
+        self._regrouped_at = loop.time()
+        _LOGGER.info("%s cannot connect; reconnecting all screens of %s", stuck.address, self.name)
+        await asyncio.gather(*(m.reconnect() for m in others), return_exceptions=True)
+        await asyncio.sleep(1.0)
+        return True
+
+    async def _restore(self, member: Driver) -> None:
+        """A member that was away is back: give it the pair's brightness and power again."""
+        await member.set_brightness(self.brightness)
+        if self._power is False:
+            await member.set_power(False)
 
     async def set_power(self, on: bool) -> None:
-        await self._all([m.set_power(on) for m in self.members])
+        self._power = on
+        await self._some([m.set_power(on) for m in self.members])
 
     async def set_brightness(self, level: int) -> None:
         await super().set_brightness(level)
-        await self._all([m.set_brightness(self.brightness) for m in self.members])
+        await self._some([m.set_brightness(self.brightness) for m in self.members])
 
     async def identify(self) -> None:
         """Each screen lights up in its own colour (first red, then green, blue, yellow), twice."""

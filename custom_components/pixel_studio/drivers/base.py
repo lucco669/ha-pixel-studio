@@ -156,6 +156,9 @@ class Driver:
     async def set_power(self, on: bool) -> None:
         raise NotImplementedError
 
+    async def reconnect(self) -> None:
+        """Drop the link so the next command connects afresh (no-op without a lasting link)."""
+
     async def set_brightness(self, level: int) -> None:
         """1-100. Drivers without CAP_BRIGHTNESS apply it with the next picture (or re-send)."""
         self.brightness = max(1, min(100, int(level)))

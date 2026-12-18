@@ -91,6 +91,9 @@ def parse_info(data: bytes) -> DeviceInfo | None:
     )
 
 
+ACK_COMPLETE = 3  # the whole upload arrived
+
+
 def is_ack(data: bytes) -> int | None:
     """Status of an upload acknowledgement (0/1 window taken, 3 complete), else None."""
     if len(data) >= 5 and data[0] == 0x05:

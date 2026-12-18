@@ -74,6 +74,7 @@ class PanelEngine:
             "updated": None,
         }
         self._last_frame_at: float | None = None
+        self._period: float | None = None  # smoothed time between frames of the running job
         self._last_push = 0.0
         self._push_handle: asyncio.TimerHandle | None = None
         # Bumped on every job start, so the scheduler can tell its job from a manual one.
@@ -215,8 +216,10 @@ class PanelEngine:
         seconds = now - t0
         fps = None
         if self._last_frame_at is not None and self.running:
+            # Smoothed: a pipelined frame can return at once after a slow one.
             period = now - self._last_frame_at
-            fps = round(1.0 / period, 1) if period > 0 else None
+            self._period = period if self._period is None else self._period * 0.9 + period * 0.1
+            fps = round(1.0 / self._period, 1) if self._period > 0 else None
         self._last_frame_at = now
         avg = self.status["avg_upload_s"]
         avg = seconds if avg is None else avg * 0.8 + seconds * 0.2
@@ -259,6 +262,7 @@ class PanelEngine:
         await self.stop()
         self._stop = asyncio.Event()
         self._last_frame_at = None
+        self._period = None
         self.job_serial += 1
         self._changed(state="playing", job=job, origin=origin, item=item, error=None, fps=None)
         self._task = self.hass.async_create_background_task(

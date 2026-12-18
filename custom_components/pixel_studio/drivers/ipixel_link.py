@@ -32,6 +32,9 @@ CLOCK_SYNC_S = 6 * 3600  # the panel shows its link icon on a time command: keep
 SLOW_BYTES_PER_S = 2500
 # Live frames in flight: frame N+1 is written while the panel still confirms frame N.
 # Tested 2026-12-18: clean picture, 5.5 -> 7.7 fps direct; hides the proxy's Wi-Fi round trip.
+# Some screens cannot take it (Action's LED fun screen, 64x16): they answer a frame that
+# arrived during the previous one with status 0 ("not complete") and flash their own
+# "LED" text instead. The first such answer turns pipelining off for that panel.
 PIPELINE_DEPTH = 2
 STALE_S = 1.5  # a confirmation later than this belongs to an upload that was cut off
 
@@ -66,6 +69,11 @@ class PanelLink:
         self._active_at = 0.0  # monotonic time of the last write
         self._clock_at: float | None = None  # monotonic time of the last clock sync
         self.uploads = 0
+        self.pipeline = PIPELINE_DEPTH
+        self._single: set[asyncio.Future[int]] = set()  # pipelined one-window frames awaiting their answer
+        # What the panel answered, to tell a healthy stream from one it quietly drops.
+        self.answers: dict[str, int] = {}
+        self.odd: deque[str] = deque(maxlen=8)  # recent messages we do not understand
         self.last_error: str | None = None
         self.last_seen: str | None = None
         # What we last told the panel (it cannot be asked).
@@ -219,11 +227,21 @@ class PanelLink:
     def _received(self, _char: Any, data: bytearray) -> None:
         message = bytes(data)
         status = proto.is_ack(message)
+        key = message[:4].hex() + (f":{status}" if status is not None else "")
+        self.answers[key] = self.answers.get(key, 0) + 1
         if status is not None:
             while self._acks:
                 fut = self._acks.popleft()
+                single = fut in self._single
+                self._single.discard(fut)
                 if not fut.done():
                     fut.set_result(status)
+                    if single and status != proto.ACK_COMPLETE and self.pipeline > 1:
+                        _LOGGER.info(
+                            "Panel %s dropped a frame sent while it was busy (status %s): no more pipelining",
+                            self.address, status,
+                        )
+                        self.pipeline = 1
                     break
             return
         info = proto.parse_info(message)
@@ -235,7 +253,8 @@ class PanelLink:
             if changed:
                 self._notify()
             return
-        _LOGGER.debug("Ignoring %s from %s", message.hex(" "), self.address)
+        self.odd.append(f"{dt_util.utcnow().isoformat()} {message.hex(' ')}")
+        _LOGGER.info("Panel %s says %s", self.address, message.hex(" "))
 
     async def _write(self, data: bytes) -> None:
         if self._client is None:
@@ -261,6 +280,7 @@ class PanelLink:
             self._info_waiter = None
 
     def _fail_acks(self, reason: str) -> None:
+        self._single.clear()
         while self._acks:
             fut = self._acks.popleft()
             if not fut.done():
@@ -297,7 +317,7 @@ class PanelLink:
             except PanelLinkError:
                 pass
             if self._acks and self._acks[0].done():
-                self._acks.popleft()
+                self._single.discard(self._acks.popleft())
 
     async def _send_window(self, window: bytes) -> asyncio.Future[int]:
         """Write one upload window and queue its confirmation; a cut-off write is never confirmed."""
@@ -315,9 +335,9 @@ class PanelLink:
     async def _upload(self, data: bytes, *, gif: bool, slot: int, wait: bool = True) -> None:
         windows = proto.upload_windows(data, gif=gif, slot=slot)
         if not wait and len(windows) == 1:
-            # Pipelined live frame: at most PIPELINE_DEPTH in flight, do not wait for this one.
-            await self._drain(PIPELINE_DEPTH - 1, strict=True)
-            await self._send_window(windows[0])
+            # Pipelined live frame: at most `pipeline` in flight, do not wait for this one.
+            await self._drain(self.pipeline - 1, strict=True)
+            self._single.add(await self._send_window(windows[0]))
             self.uploads += 1
             return
         await self._drain()
@@ -353,6 +373,12 @@ class PanelLink:
         async with self.lock:
             await self._ensure()
             await self._upload(gif, gif=True, slot=slot)
+
+    async def reconnect(self) -> None:
+        """Drop the connection; the next command connects again."""
+        async with self.lock:
+            await self._disconnect()
+        self._notify()
 
     async def command(self, message: bytes) -> None:
         """A short command that the panel does not acknowledge."""
@@ -400,6 +426,9 @@ class PanelLink:
             "last_error": self.last_error,
             "last_seen": self.last_seen,
             "info": self.info.__dict__ if self.info else None,
+            "pipeline": self.pipeline,
+            "answers": dict(self.answers),
+            "odd": list(self.odd),
         }
 
 

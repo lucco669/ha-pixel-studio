@@ -115,6 +115,9 @@ class IPixelDriver(Driver):
             "rssi": link.rssi,
             "mtu": link.mtu,
             "uploads": link.uploads,
+            "pipeline": link.pipeline,
+            "answers": dict(link.answers),
+            "odd": list(link.odd),
         }
 
     def diagnostics(self) -> dict[str, Any]:
@@ -132,6 +135,9 @@ class IPixelDriver(Driver):
 
     async def flush(self) -> None:
         await self.link.flush()
+
+    async def reconnect(self) -> None:
+        await self.link.reconnect()
 
     async def set_power(self, on: bool) -> None:
         await self.link.set_power(on)
