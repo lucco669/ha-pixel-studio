@@ -13,6 +13,7 @@ CONF_DEVICE_ID = "device_id"
 CONF_LOCAL_KEY = "local_key"
 CONF_PROTOCOL = "protocol"
 CONF_LAYOUT = "layout"
+CONF_PRODUCT = "product"
 CONF_SEGMENTS = "segments"
 
 # Until the panel has told us its size (and for previews with no panel at all).

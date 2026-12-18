@@ -18,6 +18,7 @@ from .const import (
     CONF_LAYOUT,
     CONF_LOCAL_KEY,
     CONF_PROTOCOL,
+    CONF_PRODUCT,
     CONF_SEGMENTS,
     CONF_WIDTH,
     DOMAIN,
@@ -27,6 +28,7 @@ from .drivers import tuya_link, tuya_panels, tuya_proto
 
 MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 DEVICE_ID = re.compile(r"^[0-9A-Za-z]{10,32}$")
+AUTO = "auto"  # layout: every segment in one row, in chain order
 OTHER = "other"
 
 
@@ -169,10 +171,14 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             choice = user_input.get(CONF_DEVICE_ID, OTHER)
             info = self._lan.get(choice, {})
+            product = str(info.get("productKey") or "")
+            known = tuya_panels.PRODUCTS.get(product)
             self._tuya = {
                 CONF_HOST: info.get("ip", ""),
                 CONF_DEVICE_ID: choice if info else "",
                 CONF_PROTOCOL: str(info.get("version") or "3.5"),
+                CONF_PRODUCT: product,
+                CONF_LAYOUT: known[2] if known else AUTO,
             }
             return await self.async_step_tuya_device()
         configured = {i.upper() for i in self._async_current_ids(include_ignore=False) if i}
@@ -182,6 +188,7 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_tuya_device()
         choices = {
             dev_id: f"{info.get('ip')}  {dev_id}  (protocol {info.get('version', '?')})"
+            + (f"  {tuya_panels.PRODUCTS[info['productKey']][0]}" if info.get("productKey") in tuya_panels.PRODUCTS else "")
             for dev_id, info in sorted(self._lan.items(), key=lambda kv: tuple(int(p) for p in str(kv[1].get("ip", "0")).split(".") if p.isdigit()))
         }
         choices[OTHER] = "Not listed: enter it by hand"
@@ -195,7 +202,7 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         defaults = {**self._tuya, **(user_input or {})}
         if user_input is not None:
-            data, errors = await self._check_tuya(user_input)
+            data, errors = await self._check_tuya({**user_input, CONF_PRODUCT: self._tuya.get(CONF_PRODUCT, "")})
             if not errors:
                 await self.async_set_unique_id(data[CONF_ADDRESS], raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: data[CONF_HOST]})
@@ -203,7 +210,9 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
                 if owner:
                     return self.async_abort(reason="in_use", description_placeholders={"owner": owner})
                 tail = data[CONF_DEVICE_ID][-4:].upper()
-                return self.async_create_entry(title=f"{tuya_panels.FAMILY.title} {tail}", data=data)
+                known = tuya_panels.PRODUCTS.get(data.get(CONF_PRODUCT, ""))
+                title = known[1] if known else tuya_panels.FAMILY.title
+                return self.async_create_entry(title=f"{title} {tail}", data=data)
         return self.async_show_form(
             step_id="tuya_device", data_schema=_tuya_schema(defaults), errors=errors
         )
@@ -221,11 +230,14 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             errors[CONF_DEVICE_ID] = "bad_device_id"
         if len(key) != 16:
             errors[CONF_LOCAL_KEY] = "bad_key"
-        try:
-            layout = tuya_panels.parse_layout(user_input.get(CONF_LAYOUT))
-        except ValueError:
-            errors[CONF_LAYOUT] = "bad_layout"
-            layout = []
+        layout_text = str(user_input.get(CONF_LAYOUT) or "").strip()
+        auto = layout_text.lower() in ("", AUTO)
+        layout: list[list[int | None]] = []
+        if not auto:
+            try:
+                layout = tuya_panels.parse_layout(layout_text)
+            except ValueError:
+                errors[CONF_LAYOUT] = "bad_layout"
         if errors:
             return {}, errors
         try:
@@ -237,7 +249,9 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         if tuya_panels.DP_PAINT not in dps:
             return {}, {"base": "no_paint"}
         segments = tuya_panels.segments_from_paint(dps[tuya_panels.DP_PAINT]) or tuya_panels.DEFAULT_SEGMENTS
-        if any(c is not None and c >= segments for row in layout for c in row):
+        if auto:
+            layout = tuya_panels.parse_layout(tuya_panels.line_layout(segments))
+        if any(c is not None and c > segments for row in layout for c in row):
             return {}, {CONF_LAYOUT: "too_many_panels"}
         data = {
             CONF_ADDRESS: dev_id.upper(),
@@ -248,6 +262,7 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PROTOCOL: version,
             CONF_LAYOUT: tuya_panels.format_layout(layout),
             CONF_SEGMENTS: segments,
+            CONF_PRODUCT: str(user_input.get(CONF_PRODUCT) or ""),
             CONF_WIDTH: len(layout[0]),
             CONF_HEIGHT: len(layout),
         }
@@ -261,7 +276,7 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         defaults = {**entry.data, **(user_input or {})}
         if user_input is not None:
-            user_input = {**user_input, CONF_DEVICE_ID: entry.data[CONF_DEVICE_ID]}
+            user_input = {**user_input, CONF_DEVICE_ID: entry.data[CONF_DEVICE_ID], CONF_PRODUCT: entry.data.get(CONF_PRODUCT, "")}
             same_link = all(
                 str(user_input.get(k, "")).strip() == str(entry.data.get(k, ""))
                 for k in (CONF_HOST, CONF_LOCAL_KEY, CONF_PROTOCOL)
@@ -281,12 +296,15 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     def _relayout(entry: ConfigEntry, text: Any) -> tuple[dict[str, Any], dict[str, str]]:
+        segments = int(entry.data.get(CONF_SEGMENTS) or tuya_panels.DEFAULT_SEGMENTS)
+        if str(text or "").strip().lower() in ("", AUTO):
+            text = tuya_panels.line_layout(segments)
         try:
             layout = tuya_panels.parse_layout(text)
         except ValueError:
             return {}, {CONF_LAYOUT: "bad_layout"}
-        segments = int(entry.data.get(CONF_SEGMENTS) or tuya_panels.DEFAULT_SEGMENTS)
-        if any(c is not None and c >= segments for row in layout for c in row):
+        # Some controllers count from 1, so the segment count itself is a valid number.
+        if any(c is not None and c > segments for row in layout for c in row):
             return {}, {CONF_LAYOUT: "too_many_panels"}
         return {
             CONF_LAYOUT: tuya_panels.format_layout(layout),
@@ -303,5 +321,5 @@ def _tuya_schema(defaults: dict[str, Any], *, with_id: bool = True) -> vol.Schem
     fields[vol.Required(CONF_PROTOCOL, default=str(defaults.get(CONF_PROTOCOL) or "3.5"))] = vol.In(
         list(tuya_proto.VERSIONS)
     )
-    fields[vol.Required(CONF_LAYOUT, default=defaults.get(CONF_LAYOUT) or tuya_panels.DEFAULT_LAYOUT)] = str
+    fields[vol.Required(CONF_LAYOUT, default=defaults.get(CONF_LAYOUT) or AUTO)] = str
     return vol.Schema(fields)

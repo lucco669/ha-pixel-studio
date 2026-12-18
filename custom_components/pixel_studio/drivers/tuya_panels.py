@@ -1,12 +1,15 @@
-"""Driver: Tuya Wi-Fi light panels (Action "Smart panel lights", LSC Smart Connect).
+"""Driver: Tuya Wi-Fi segment lights: light panels, light bars and strips.
 
-The controller takes a colour per segment through the hidden "paint" data point
-(DP 61, Tuya's smear format). Panels are numbered along the chain from the
-controller, so a single line of panels gives one segment per panel; a branch makes
-panels at the same distance share a number. The canvas is the layout grid, one
-pixel per panel. One write paints every panel that gets the same colour, and each
-write waits for the controller to report it back, so a frame with six different
-colours takes about six round trips (roughly 0.1-0.2 s on a quiet Wi-Fi).
+Known to work: Action "Smart panel lights" (LSC Smart Connect) and the Eurodomest
+Smart LED Strip Kit (4 bars, 20 segments). The controller takes a colour per segment
+through the hidden "paint" data point (DP 61, Tuya's smear format). Segments are
+numbered along the chain from the controller; on panels a branch makes panels at the
+same distance share a number. The canvas is the layout grid, one pixel per segment.
+
+Some controllers take a whole frame in one write ("combination" mode): we try that
+once and use it when the controller reports it back. Others only take one colour per
+write; then one write paints every segment that gets the same colour, and each write
+waits for the controller to report it back (about 0.1-0.3 s a write on a quiet Wi-Fi).
 """
 
 from __future__ import annotations
@@ -33,34 +36,56 @@ PAINT_DP_ID = 61
 # Paint data (raw, base64 in JSON): version, dimmer mode, effect, segment count, action, HSV, selection.
 PAINT_VERSION = 0
 MODE_COLOUR = 1
+MODE_COMBO = 3  # one colour for every segment in one write
 EFFECT_NONE = 0
 ACTION_BUCKET = 0  # every segment
 ACTION_PAINT = 1  # the listed segments
 MAX_LIST = 127  # the selection byte holds the count in 7 bits
 
 DEFAULT_SEGMENTS = 12
-DEFAULT_LAYOUT = "2 1 0 / 3 4 5"  # 3x2, controller at the top right, chain snaking back
+# 3x2, controller at the top right, chain snaking back. The panels' controller numbers its
+# panels from 1 (index 0 paints nothing visible): with 0-based numbers the last panel of the
+# chain never changed. The strip kit takes whole frames in one write, so its numbering
+# only matters for its layout, which counts from 0.
+DEFAULT_LAYOUT = "3 2 1 / 4 5 6"
+COMBO_FRAME_SECONDS = 0.15
+
+# Products we know, by the product key in their LAN announcement: name, title, layout.
+PRODUCTS: dict[str, tuple[str, str, str]] = {
+    "keyj3w8cmutjmwk5": ("Smart panel lights (Action, LSC)", "Light panels", DEFAULT_LAYOUT),
+    "keyruxdxgav5kujk": (
+        "Smart LED Strip Kit (Eurodomest)",
+        "LED bars",
+        "0 1 2 3 4 / 5 6 7 8 9 / 10 11 12 13 14 / 15 16 17 18 19",
+    ),
+}
+
+
+def line_layout(segments: int) -> str:
+    """Every segment in one row, in chain order."""
+    return " ".join(str(i) for i in range(max(1, segments)))
 FULL_EVERY = 30  # repaint everything now and then, in case a write was lost
 V_MIN = 10  # the lowest value the controller takes; 0 means "off" for that panel
 
 FAMILY = Family(
     id="tuya_panels",
-    name="Wi-Fi light panels (Tuya)",
+    name="Wi-Fi panels and light bars (Tuya)",
     manufacturer="Tuya",
     kind="panels",
-    app="LSC Smart Connect / Smart Life",
+    app="Smart Life, LSC Smart Connect, Eurodomest",
     default_size=(3, 2),
     title="Light panels",
     note=(
-        "Wi-Fi light panels on Tuya's local protocol, such as Action's Smart panel lights (LSC Smart Connect). "
-        "Needs the device id and local key. Each panel takes its own colour, a few changes a second."
+        "Wi-Fi light panels, bars and strips on Tuya's local protocol, such as Action's Smart panel lights "
+        "or the Eurodomest Smart LED Strip Kit. Needs the device id and local key. Each panel or segment "
+        "takes its own colour."
     ),
     extra={"transport": "wifi"},
 )
 
 
 def parse_layout(text: str | None) -> list[list[int | None]]:
-    """'2 1 0 / 3 4 5' -> [[2, 1, 0], [3, 4, 5]]. '-' or '.' is an empty cell."""
+    """'3 2 1 / 4 5 6' -> [[3, 2, 1], [4, 5, 6]]. '-' or '.' is an empty cell."""
     rows: list[list[int | None]] = []
     for raw in (text or DEFAULT_LAYOUT).replace("\n", "/").split("/"):
         cells = raw.replace(",", " ").split()
@@ -103,6 +128,12 @@ def paint_bytes(segments: int, hsv: tuple[int, int, int], indexes: list[int] | N
     return head + bytes([ACTION_PAINT]) + colour + bytes([0x80 | len(indexes)]) + bytes(indexes)
 
 
+def combo_bytes(colours: list[tuple[int, int, int]]) -> bytes:
+    """One write with a colour for every segment, in chain order."""
+    head = bytes([PAINT_VERSION, MODE_COMBO, EFFECT_NONE, len(colours) & 0xFF, 0])
+    return head + b"".join(struct.pack(">HHH", *c) for c in colours)
+
+
 def segments_from_paint(value: Any) -> int | None:
     """The segment count the controller reports in its paint data point."""
     try:
@@ -139,12 +170,16 @@ class TuyaPanelsDriver(Driver):
         self._last_frame: bytes | None = None
         self._since_full = FULL_EVERY
         self._learned = False
+        self.product = PRODUCTS.get(str(opts.get("product") or ""))
+        # None: not tried yet, True: whole frames in one write, False: one colour per write.
+        self.combo: bool | None = None
         self.frames = 0
         self.mode: str | None = None  # "picture", "color", "off" or None
 
     @property
     def model(self) -> str:
-        return f"Light panels, {len(self.panels)} panels ({self.width}x{self.height})"
+        kind = self.product[0] if self.product else "Tuya segment light"
+        return f"{kind}, {len(self.panels)} segments ({self.width}x{self.height})"
 
     @property
     def hw_version(self) -> str | None:
@@ -189,6 +224,7 @@ class TuyaPanelsDriver(Driver):
             "protocol": link.version,
             "segments": self.segments,
             "panels": len(self.panels),
+            "one_write_frames": self.combo,
             "uploads": self.frames,
             "writes": link.writes,
             "echo_misses": link.echo_misses,
@@ -199,6 +235,7 @@ class TuyaPanelsDriver(Driver):
             **self.link.diagnostics(),
             "layout": format_layout(self.layout),
             "segments": self.segments,
+            "one_write_frames": self.combo,
             "mode": self.mode,
         }
 
@@ -261,8 +298,12 @@ class TuyaPanelsDriver(Driver):
             colours = self.panel_colours(frame)
             full = self._since_full >= FULL_EVERY
             todo = colours if full else {p: c for p, c in colours.items() if self._shown.get(p) != c}
-            if todo:
-                await self._send(todo, everything=full and len(set(colours.values())) == 1)
+            many = len(set(colours.values())) > 1
+            # Once the controller is known to take whole frames, every change goes that way;
+            # the first frame with several colours finds out.
+            combo = self.combo is True or (self.combo is None and many)
+            if todo and not ((many or not full) and combo and await self._combo(colours)):
+                await self._send(todo, everything=full and not many)
             self._shown.update(colours)
             self._since_full = 0 if full else self._since_full + 1
         except BaseException:
@@ -273,6 +314,19 @@ class TuyaPanelsDriver(Driver):
         self.mode = "picture"
         if todo:
             self.frames += 1
+
+    async def _combo(self, colours: dict[int, tuple[int, int, int]]) -> bool:
+        """The whole frame in one write. The first try tells whether the controller takes it."""
+        data = base64.b64encode(combo_bytes([colours.get(i, (0, 0, 0)) for i in range(self.segments)])).decode()
+        ok = await self.link.set_dps({DP_PAINT: data}, echo=DP_PAINT)
+        if self.combo is None:
+            self.combo = ok
+            self.FRAME_SECONDS = COMBO_FRAME_SECONDS if ok else type(self).FRAME_SECONDS
+            _LOGGER.debug("%s %s whole frames in one write", self.name, "takes" if ok else "does not take")
+            return ok
+        if not ok:
+            _LOGGER.debug("%s did not report the frame back in time", self.name)
+        return True
 
     async def _send(self, colours: dict[int, tuple[int, int, int]], *, everything: bool = False) -> None:
         groups: dict[tuple[int, int, int], list[int]] = {}

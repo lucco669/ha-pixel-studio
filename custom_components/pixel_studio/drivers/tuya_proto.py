@@ -283,6 +283,17 @@ def parse_dps(payload: bytes) -> dict[str, Any] | None:
 
 
 # -------------------------------------------------------------- discovery
+REQ_DEVINFO = 0x25
+
+
+def discovery_request(ip: str) -> bytes:
+    """Ask every device on the LAN to announce itself (UDP 7000). Newer devices stay quiet otherwise."""
+    payload = json.dumps({"from": "app", "ip": ip}).encode()
+    head = struct.pack(">IHIII", PREFIX_6699, 0, 0, REQ_DEVINFO, 12 + len(payload) + 16)
+    iv = os.urandom(12)
+    return head + iv + AESGCM(UDP_KEY).encrypt(iv, payload, head[4:]) + struct.pack(">I", SUFFIX_6699)
+
+
 def parse_announcement(data: bytes) -> dict[str, Any] | None:
     """A device's UDP announcement: {"ip", "gwId", "productKey", "version", ...}."""
     try:

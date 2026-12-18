@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from collections.abc import Callable
 from typing import Any
 
@@ -292,30 +293,59 @@ class _Announcements(asyncio.DatagramProtocol):
 
 
 async def discover(seconds: float = 6.0) -> dict[str, dict[str, Any]]:
-    """Listen for Tuya devices announcing themselves on the LAN (UDP 6666, 6667, 7000).
+    """Find Tuya devices on the LAN (UDP 6666, 6667, 7000).
 
-    Devices announce every few seconds. Other Tuya integrations may listen on the
-    same ports; we share them where the system allows it and skip a port otherwise.
+    Older devices announce every few seconds; newer ones (protocol 3.5) answer a
+    broadcast request on 7000. Other Tuya integrations may listen on the same ports;
+    we share them where the system allows it and skip a port otherwise.
     """
     loop = asyncio.get_running_loop()
     found: dict[str, dict[str, Any]] = {}
     transports = []
+    reuse = hasattr(socket, "SO_REUSEPORT")
     for port in proto.DISCOVERY_PORTS:
         try:
             transport, _ = await loop.create_datagram_endpoint(
-                lambda: _Announcements(found), local_addr=("0.0.0.0", port), reuse_port=True, allow_broadcast=True
+                lambda: _Announcements(found), local_addr=("0.0.0.0", port), reuse_port=reuse or None, allow_broadcast=True
             )
         except (OSError, ValueError) as err:
             _LOGGER.debug("Tuya discovery: cannot listen on UDP %s: %s", port, err)
             continue
         transports.append(transport)
+    asker = None
+    try:
+        asker, _ = await loop.create_datagram_endpoint(
+            asyncio.DatagramProtocol, local_addr=("0.0.0.0", 0), allow_broadcast=True
+        )
+    except OSError as err:
+        _LOGGER.debug("Tuya discovery: cannot broadcast: %s", err)
     try:
         if transports:
-            await asyncio.sleep(seconds)
+            request = proto.discovery_request(_own_ip())
+            end = loop.time() + seconds
+            while loop.time() < end:
+                if asker is not None:
+                    try:
+                        asker.sendto(request, ("255.255.255.255", 7000))
+                    except OSError as err:
+                        _LOGGER.debug("Tuya discovery broadcast failed: %s", err)
+                await asyncio.sleep(min(2.0, max(0.0, end - loop.time())))
     finally:
         for transport in transports:
             transport.close()
+        if asker is not None:
+            asker.close()
     return found
+
+
+def _own_ip() -> str:
+    """The address other hosts on the LAN reach us at (no packet is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe_sock:
+        try:
+            probe_sock.connect(("10.255.255.255", 1))
+            return str(probe_sock.getsockname()[0])
+        except OSError:
+            return "0.0.0.0"
 
 
 async def probe(host: str, dev_id: str, local_key: str, version: str, dp_ids: list[int] | None = None) -> dict[str, Any]:
