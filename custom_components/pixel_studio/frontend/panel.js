@@ -5,6 +5,7 @@ const ui = await load("ui.js");
 const { CREATE_TABS } = await load("tabs_create.js");
 const { MANAGE_TABS } = await load("tabs_manage.js");
 const { DevicesTab } = await load("tabs_devices.js");
+const { StatusTab } = await load("tabs_status.js");
 const { esc, LedGrid, STYLE, DURATIONS, animate, TYPE_LABELS } = ui;
 
 const ORIGIN = { page: "from Pixel Studio", manual: "by a service or automation", schedule: "by the schedule" };
@@ -12,7 +13,7 @@ const PREF = "pixel_studio.prefs";
 // Commands that act on (or render for) one device: the selected one unless the caller names another.
 const PER_DEVICE = new Set([
   "info", "subscribe", "effect_preview", "thumbnail", "preview_action", "play_action", "stop", "convert", "play",
-  "upload_gif", "slot", "native", "slots", "speed_test", "fetch_image",
+  "upload_gif", "slot", "native", "slots", "speed_test", "fetch_image", "status_get", "status_set",
 ].map((t) => `pixel_studio/${t}`));
 // Tabs that make pictures: they need a real pixel matrix, not a handful of light zones.
 const PICTURE_TABS = new Set(["gallery", "text", "image", "draw", "clock", "home", "ai", "nowplaying", "camera"]);
@@ -193,7 +194,7 @@ class PixelStudioPanel extends HTMLElement {
   }
 
   _render() {
-    const all = [...CREATE_TABS, null, ...MANAGE_TABS, DevicesTab];
+    const all = [...CREATE_TABS, null, ...MANAGE_TABS, StatusTab, DevicesTab];
     for (const T of all) if (T) this.tabs[T.id] = new T(this);
     const multi = this.info.panels.length > 1;
     const { w, h } = this.size;

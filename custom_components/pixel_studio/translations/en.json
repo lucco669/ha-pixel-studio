@@ -142,6 +142,9 @@
       },
       "mirror": {
         "name": "Mirror"
+      },
+      "status_board": {
+        "name": "Status board"
       }
     }
   }

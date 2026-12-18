@@ -76,6 +76,8 @@ class PanelEngine:
         # What the panel shows when no job runs: "picture", "gif", "native", "off" or None (unknown).
         self.showing: str | None = None
         self.on_size: Callable[[int, int], None] | None = None
+        # The status board for this device (status.StatusBoard), set up with the entry.
+        self.board: Any = None
         driver.add_listener(self._link_changed)
 
     @property
@@ -518,7 +520,9 @@ class PanelEngine:
         self._changed(state="idle", job=None, origin=origin, item="colour", error=None)
         return self.job_serial
 
-    async def show_frames(self, frames: list[bytes], durations: list[int], w: int, h: int, *, job: str = "frames") -> int:
+    async def show_frames(
+        self, frames: list[bytes], durations: list[int], w: int, h: int, *, job: str = "frames", name: str | None = None
+    ) -> int:
         """Raw frames from the page or a service (fitted to the panel)."""
         fitted = [fit_frame(f, w, h, self.width, self.height) for f in frames]
         if len(fitted) == 1:
@@ -532,7 +536,7 @@ class PanelEngine:
                 "w": self.width,
                 "h": self.height,
             }
-        return await self.play(action, job=job)
+        return await self.play(action, job=job, name=name)
 
     async def speed_test(self, frames: int = 20) -> dict[str, Any]:
         """Stream busy full-screen frames back to back and report the timing."""

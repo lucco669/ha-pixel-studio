@@ -15,7 +15,7 @@ from .scheduler import SIGNAL_SCHEDULE
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
-    add([ScheduleSwitch(entry.runtime_data), MirrorSwitch(entry.runtime_data)])
+    add([ScheduleSwitch(entry.runtime_data), MirrorSwitch(entry.runtime_data), StatusBoardSwitch(entry.runtime_data)])
 
 
 class ScheduleSwitch(EngineEntity, SwitchEntity):
@@ -78,3 +78,40 @@ class MirrorSwitch(EngineEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.engine.set_mirror(False)
+
+
+class StatusBoardSwitch(EngineEntity, SwitchEntity):
+    """Show the status board (set up on the page's Status tab). Turns itself off when something else plays."""
+
+    _attr_icon = "mdi:list-status"
+
+    def __init__(self, engine) -> None:
+        super().__init__(engine, "status_board")
+
+    @property
+    def available(self) -> bool:
+        return self.engine.board is not None
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.engine.board and self.engine.board.enabled)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        board = self.engine.board
+        if not board or not board.results:
+            return {}
+        return {
+            "zones": [
+                {"label": r["label"], "level": r["level"], "why": "; ".join(c["why"] for c in r["checks"] if c["level"] == r["level"])}
+                for r in board.results
+            ]
+        }
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.engine.board.set_enabled(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.engine.board.set_enabled(False)
+        self.async_write_ha_state()

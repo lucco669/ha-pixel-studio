@@ -98,6 +98,28 @@ mode) can be turned only by a panel that rotates on its own, and never mirrored.
 
 Both settings are kept with the device's entry and survive restarts.
 
+## Status board
+
+The *Status* tab turns a device into a status board. Each zone (each light panel or
+bar segment, or a tile on a pixel screen) watches one part of your home or servers and
+shows green when it's fine, orange on a warning, red on an error and blue when there is
+no data. Print a label for each zone and the wall tells you at a glance what needs a look.
+
+A zone holds one or more checks, and the worst one wins. A check reads an entity's state
+or one of its attributes, or a template, and judges it by one of three rules:
+
+- **Number with limits**: a warning and an error limit, higher is worse or lower is worse
+  (for example CPU temperature warns at 80 and errors at 90, edge connections warn at 3
+  and error at 0).
+- **States**: which states mean an error or a warning, or which ones alone are OK.
+- **Template level**: a template that already says `ok`, `warn`, `err` or `none`.
+
+An entity that stays silent longer than a set number of minutes counts as no data. The
+board repaints only when a colour changes, and steps aside (switches itself off) when
+anything else starts on the device. Turn it on and off from the tab or with
+`switch.*_status_board`, whose attributes list every zone's level and the reason.
+Colours can be changed on the tab.
+
 ## Entities
 
 - `light.*`: power, brightness, a solid colour and every effect (plus the built-in
@@ -106,7 +128,7 @@ Both settings are kept with the device's entry and survive restarts.
 - `text.*_message`: type a message to show it, styled by the *Text mode* and
   *Text colour* selects.
 - `select.*_orientation` and `switch.*_mirror` (see above), `button.*_stop`,
-  `button.*_show_clock`, `switch.*_schedule`.
+  `button.*_show_clock`, `switch.*_schedule`, `switch.*_status_board`.
 
 ## Actions
 

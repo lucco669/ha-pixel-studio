@@ -640,11 +640,43 @@ async def ws_devices_identify(hass, connection, msg):
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ status board
+def _board(hass, panel):
+    engine = _engine(hass, panel)
+    if engine.board is None:
+        raise ValueError("This device has no status board yet; reload Pixel Studio")
+    return engine.board
+
+
+@websocket_api.websocket_command({vol.Required("type"): "pixel_studio/status_get", PANEL: ANY_PANEL})
+@websocket_api.async_response
+@_guard
+async def ws_status_get(hass, connection, msg):
+    board = _board(hass, msg.get("panel"))
+    board.results = board.evaluate()
+    return board.snapshot()
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "pixel_studio/status_set", vol.Required("config"): dict, PANEL: ANY_PANEL}
+)
+@websocket_api.async_response
+@_guard
+async def ws_status_set(hass, connection, msg):
+    board = _board(hass, msg.get("panel"))
+    try:
+        await board.set_config(msg["config"])
+    except vol.Invalid as err:
+        raise ValueError(str(err)) from err
+    board.results = board.evaluate()
+    return board.snapshot()
+
+
 WS_COMMANDS = (
     ws_info, ws_subscribe, ws_catalogue, ws_effect_preview, ws_thumbnail, ws_preview_action, ws_play_action,
     ws_stop, ws_convert, ws_fetch_image, ws_play, ws_upload_gif, ws_slot, ws_slots, ws_native, ws_speed_test,
     ws_library, ws_library_subscribe, ws_library_get, ws_library_save, ws_library_update, ws_library_delete,
     ws_library_export, ws_library_import, ws_playlist_save, ws_playlist_delete,
     ws_schedule_subscribe, ws_schedule_save, ws_schedule_resume, ws_schedule_preview,
-    ws_devices, ws_devices_add, ws_devices_identify,
+    ws_devices, ws_devices_add, ws_devices_identify, ws_status_get, ws_status_set,
 )

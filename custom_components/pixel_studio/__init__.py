@@ -39,6 +39,7 @@ from .fetch import fetch_image
 from .font import FONTS
 from .home import HOME_SCHEMA, action_from_service as home_action_from_service
 from .library import Library
+from .status import StatusBoard
 from .player import PanelEngine
 from .render import CLOCK_STYLES, NOWPLAYING_STYLES, SECONDS_MODES, image_to_frames
 from .scheduler import Scheduler
@@ -522,13 +523,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(entry, options=options)
 
     engine.on_settings = _store_settings
+    engine.board = StatusBoard(hass, engine, entry.options.get("status_board"))
     driver.start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    engine.board.start()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine: PanelEngine = entry.runtime_data
+    if engine.board:
+        engine.board.stop()
     await engine.stop()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
