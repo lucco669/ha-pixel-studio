@@ -7,7 +7,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak, async_discovered_service_info
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
 
 from .const import (
     CONF_ADDRESS,
@@ -262,11 +262,37 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         defaults = {**entry.data, **(user_input or {})}
         if user_input is not None:
             user_input = {**user_input, CONF_DEVICE_ID: entry.data[CONF_DEVICE_ID]}
-            data, errors = await self._check_tuya(user_input)
+            same_link = all(
+                str(user_input.get(k, "")).strip() == str(entry.data.get(k, ""))
+                for k in (CONF_HOST, CONF_LOCAL_KEY, CONF_PROTOCOL)
+            )
+            if same_link:
+                # Only the layout changed. The running entry holds the device's one local
+                # connection, so a test connection would fail: check the layout against the
+                # segment count we already know.
+                data, errors = self._relayout(entry, user_input.get(CONF_LAYOUT))
+            else:
+                data, errors = await self._check_tuya(user_input)
             if not errors:
                 return self.async_update_reload_and_abort(entry, data={**entry.data, **data})
         schema = _tuya_schema(defaults, with_id=False)
         return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)
+
+
+    @staticmethod
+    def _relayout(entry: ConfigEntry, text: Any) -> tuple[dict[str, Any], dict[str, str]]:
+        try:
+            layout = tuya_panels.parse_layout(text)
+        except ValueError:
+            return {}, {CONF_LAYOUT: "bad_layout"}
+        segments = int(entry.data.get(CONF_SEGMENTS) or tuya_panels.DEFAULT_SEGMENTS)
+        if any(c is not None and c >= segments for row in layout for c in row):
+            return {}, {CONF_LAYOUT: "too_many_panels"}
+        return {
+            CONF_LAYOUT: tuya_panels.format_layout(layout),
+            CONF_WIDTH: len(layout[0]),
+            CONF_HEIGHT: len(layout),
+        }, {}
 
 
 def _tuya_schema(defaults: dict[str, Any], *, with_id: bool = True) -> vol.Schema:
