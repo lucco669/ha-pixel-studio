@@ -33,7 +33,7 @@ export class DeviceTab extends Tab {
       if (!this._mounted) return;
       if (what === "snapshot") {
         // Another kind of device: rebuild the controls it has.
-        const key = [...this.app.caps].sort().join(",");
+        const key = this._key();
         if (this._capsKey !== undefined && key !== this._capsKey) {
           this.pane.innerHTML = this.html();
           this.mount();
@@ -54,14 +54,16 @@ export class DeviceTab extends Tab {
   html() {
     const admin = this.app.isAdmin;
     const caps = this.app.caps;
-    this._capsKey = [...caps].sort().join(",");
+    this._capsKey = this._key();
     const dev = this.dev;
     const max = Number(dev.max_slot || this.app.info.max_slot) || 30;
     const head = `<h3>${esc(dev.family_name || "Device")}</h3>
       ${dev.frame_seconds >= 0.8 ? `<p class="hint" style="margin-top:0">A full picture takes about ${Math.round(dev.frame_seconds * 10) / 10} s on this device; animations where few pixels change run faster.</p>` : ""}
       <div class="field"><label>Power</label><label class="switch"><input type="checkbox" id="dv_power"><span></span></label></div>
       <div class="field"><label>Brightness</label>${rangeHtml("dv_bri", { min: 1, max: 100, value: this.app.snapshot?.brightness ?? 50, unit: "%" })}</div>
-      ${caps.has("orientation") ? `<div class="field"><label>Orientation</label>${segHtml("dv_rot", [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]], this._orientation())}</div>` : ""}
+      <div class="field"><label>Orientation</label>${segHtml("dv_rot", this._angles().map((a) => [String(a), `${a}°`]), this._orientation())}</div>
+      <div class="field"><label>Mirror</label><label class="switch"><input type="checkbox" id="dv_mirror"><span></span></label></div>
+      <p class="hint">Hung upside down or seen from behind? Turn and mirror the pictures to match. ${caps.has("orientation") ? "The panel turns by itself; mirroring is done before each picture is sent." : "Every picture is turned before it is sent."} The preview here keeps showing the picture the way the room sees it. The device's own clocks, text, scenes and music mode can't be mirrored.</p>
       <div class="row"><button class="sec" id="dv_blink"><ha-icon icon="mdi:flash-outline"></ha-icon>Blink to find it</button></div>`;
     const names = dev.scene_names || {};
     const scenes = caps.has("scenes")
@@ -156,6 +158,7 @@ export class DeviceTab extends Tab {
   }
   _mountPanel() {
     this.$("#dv_power").addEventListener("change", (ev) => this.app.native({ command: "power", value: ev.target.checked }, ev.target.checked ? "Panel on" : "Panel off"));
+    this.$("#dv_mirror").addEventListener("change", (ev) => this.app.native({ command: "mirror", value: ev.target.checked }, ev.target.checked ? "Pictures mirrored" : "Mirror off"));
     wireRange(this.pane, "dv_bri", (v, final) => final && this.app.native({ command: "brightness", value: v }), "%");
     wireControls(this.pane, (name, v) => {
       if (name === "dv_rot") this.app.native({ command: "orientation", value: Number(v) }, `Turned to ${v}°`);
@@ -199,6 +202,13 @@ export class DeviceTab extends Tab {
   show() {
     this.app.stopPreview();
     this._status();
+  }
+  _key() {
+    return [...this.app.caps].sort().join(",") + "|" + this._angles().join(",");
+  }
+  _angles() {
+    const a = this.app.snapshot?.orientations;
+    return Array.isArray(a) && a.length ? a : [0, 90, 180, 270];
   }
   _orientation() {
     const o = Number(this.app.snapshot?.orientation);
@@ -272,6 +282,7 @@ export class DeviceTab extends Tab {
     pw.disabled = !link.available && link.available !== undefined;
     if (this.app.shadowRoot.activeElement !== this.$("#dv_bri") && snap.brightness !== undefined && snap.brightness !== null) setRange(this.pane, "dv_bri", snap.brightness, "%");
     if (this.$("#dv_rot")) setSeg(this.pane, "dv_rot", this._orientation());
+    if (this.$("#dv_mirror")) this.$("#dv_mirror").checked = !!snap.mirror;
     const cells = [
       [link.connected ? "connected" : link.available === false ? "out of reach" : "not connected", "link"],
       [link.source || "-", "via"],

@@ -139,6 +139,9 @@
     "switch": {
       "schedule": {
         "name": "Schedule"
+      },
+      "mirror": {
+        "name": "Mirror"
       }
     }
   }

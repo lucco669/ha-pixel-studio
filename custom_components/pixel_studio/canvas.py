@@ -451,6 +451,31 @@ class Canvas:
 
 
 # ------------------------------------------------------------- frame codecs
+def orient_frame(frame: bytes, w: int, h: int, rotation: int = 0, mirror: bool = False) -> bytes:
+    """The frame as it must be sent so a device hung this way shows it right.
+
+    mirror swaps left and right first; rotation then turns the picture by
+    quarter turns clockwise (0-3). Quarter turns need a square frame.
+    """
+    rotation &= 3
+    if len(frame) != w * h * 3:
+        raise ValueError("frame size does not match")
+    if not mirror and rotation == 0:
+        return bytes(frame)
+    if rotation in (1, 3) and w != h:
+        raise ValueError("only a square picture can be turned a quarter")
+    rows = [[frame[(y * w + x) * 3:(y * w + x) * 3 + 3] for x in range(w)] for y in range(h)]
+    if mirror:
+        rows = [row[::-1] for row in rows]
+    if rotation == 2:
+        rows = [row[::-1] for row in rows[::-1]]
+    elif rotation == 1:  # clockwise: the left column becomes the top row
+        rows = [[rows[h - 1 - x][y] for x in range(w)] for y in range(h)]
+    elif rotation == 3:
+        rows = [[rows[x][w - 1 - y] for x in range(w)] for y in range(h)]
+    return b"".join(px for row in rows for px in row)
+
+
 def frame_to_b64(frame: bytes | bytearray | Canvas) -> str:
     raw = frame.to_bytes() if isinstance(frame, Canvas) else bytes(frame)
     return base64.b64encode(raw).decode()

@@ -31,6 +31,9 @@ MAX_FPS = 12.0
 MAX_SLOT = 30
 
 ORIENTATIONS = {"0": 0, "90": 1, "180": 2, "270": 3}
+# How the device hangs, kept in the config entry's options (see PanelEngine).
+CONF_ORIENTATION = "orientation"
+CONF_MIRROR = "mirror"
 
 # The panel's own clock faces (style byte 0-8).
 NATIVE_CLOCK_STYLES = 9

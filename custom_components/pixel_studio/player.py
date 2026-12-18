@@ -13,10 +13,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
-from .canvas import Canvas, fit_frame, frame_to_b64
+from .canvas import Canvas, fit_frame, frame_to_b64, orient_frame
 from .const import DOMAIN, SIGNAL_STATUS
 from .drivers import Driver, DriverError
-from .drivers.base import CAP_GIF, CAP_SLOTS, CAP_SOLID, NATIVE_ACTIONS
+from .drivers.base import CAP_GIF, CAP_ORIENTATION, CAP_SLOTS, CAP_SOLID, NATIVE_ACTIONS
 from .show import Show
 from .sources import (
     BAKEABLE,
@@ -44,7 +44,14 @@ class PanelEngine:
         self.address = driver.address
         self.name = name
         self.width, self.height = driver.width, driver.height
+        # How the device hangs: quarter turns clockwise (0-3) and left-right mirror.
+        # Devices with CAP_ORIENTATION turn by themselves; for the rest, and for
+        # the mirror, every frame is turned in software right before it goes out.
+        # last_frame and the page always keep the picture as the room sees it.
         self.orientation = 0
+        self.mirror = False
+        # Called with the changed settings so the config entry can store them.
+        self.on_settings: Callable[..., None] | None = None
         self.last_frame: bytes = bytes(self.width * self.height * 3)
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
@@ -81,6 +88,21 @@ class PanelEngine:
 
     def has(self, cap: str) -> bool:
         return self.driver.has(cap)
+
+    def orientations(self) -> list[int]:
+        """Quarter turns this device can take: any on its own or when square, else 0 and 180."""
+        if self.has(CAP_ORIENTATION) or self.width == self.height:
+            return [0, 1, 2, 3]
+        return [0, 2]
+
+    def _out(self, frame: bytes) -> bytes:
+        """The frame as the device must get it (see orientation / mirror)."""
+        rotation = 0 if self.has(CAP_ORIENTATION) else self.orientation
+        if rotation not in self.orientations():
+            rotation = 0  # the device changed size since
+        if not self.mirror and rotation == 0:
+            return frame
+        return orient_frame(frame, self.width, self.height, rotation, self.mirror)
 
     # ------------------------------------------------------------------ status
     @callback
@@ -130,6 +152,8 @@ class PanelEngine:
             "height": self.height,
             "brightness": self.brightness,
             "orientation": self.orientation,
+            "orientations": [o * 90 for o in self.orientations()],
+            "mirror": self.mirror,
             "showing": self.showing,
             "status": dict(self.status),
             "frame": frame_to_b64(self.last_frame),
@@ -152,9 +176,10 @@ class PanelEngine:
         if not force and frame == self.last_frame and self.showing == "picture":
             return
         t0 = monotonic()
+        out = self._out(frame)
         for attempt in range(1, UPLOAD_ATTEMPTS + 1):
             try:
-                await self.driver.show(frame, live=live and attempt == 1)
+                await self.driver.show(out, live=live and attempt == 1)
                 break
             except DriverError as err:
                 if attempt == UPLOAD_ATTEMPTS or self._stop.is_set():
@@ -184,7 +209,7 @@ class PanelEngine:
         """Upload frames as a GIF the device loops itself (slot 0 = play now, 1..N = store too)."""
         self.driver.require(CAP_GIF, "play GIFs by itself")
         self._changed(item=self.status.get("item"), last_upload_s=None)
-        result = await self.driver.send_gif(frames, durations, slot)
+        result = await self.driver.send_gif([self._out(f) for f in frames], durations, slot)
         self.last_frame = frames[0]
         self.showing = "gif"
         self._changed(last_upload_s=result.get("seconds"), error=None)
@@ -442,9 +467,35 @@ class PanelEngine:
         self._changed()
 
     async def set_orientation(self, value: int) -> None:
-        await self.driver.set_orientation(int(value) & 3)
-        self.orientation = int(value) & 3
-        self._changed()
+        """Quarter turns clockwise. The device turns by itself when it can, else every frame is turned."""
+        value = int(value)
+        if value not in self.orientations():
+            raise ValueError(f"this {self.width}x{self.height} device can only be turned by 0 or 180 degrees")
+        if self.has(CAP_ORIENTATION):
+            await self.driver.set_orientation(value)
+        changed = value != self.orientation
+        self.orientation = value
+        if self.on_settings is not None:
+            self.on_settings(orientation=value)
+        self._push(force=True)
+        if changed and not self.has(CAP_ORIENTATION):
+            await self._repaint()
+
+    async def set_mirror(self, on: bool) -> None:
+        """Swap left and right in every picture, for a device seen from behind."""
+        on = bool(on)
+        if on == self.mirror:
+            return
+        self.mirror = on
+        if self.on_settings is not None:
+            self.on_settings(mirror=on)
+        self._push(force=True)
+        await self._repaint()
+
+    async def _repaint(self) -> None:
+        """Show the current picture again, turned the new way. A running job's next frame does that."""
+        if not self.running and self.showing == "picture":
+            await self.send(self.last_frame, force=True)
 
     async def timer(self, action: str) -> None:
         self.driver.require("timer", "run a stopwatch")

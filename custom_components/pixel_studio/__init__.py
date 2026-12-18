@@ -22,6 +22,8 @@ from .const import (
     CONF_ADDRESS,
     CONF_DRIVER,
     CONF_HEIGHT,
+    CONF_MIRROR,
+    CONF_ORIENTATION,
     CONF_WIDTH,
     DOMAIN,
     MAX_SLOT,
@@ -43,7 +45,7 @@ from .scheduler import Scheduler
 from .sources import validate_action
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PLATFORMS = [
     Platform.BUTTON,
     Platform.LIGHT,
@@ -217,7 +219,7 @@ SCHEMAS: dict[str, vol.Schema] = {
     "stopwatch": vol.Schema({PANEL: cv.string, vol.Required("command"): vol.In(["start", "pause", "stop"])}),
     "settings": vol.Schema(
         {PANEL: cv.string, vol.Optional("brightness"): vol.All(vol.Coerce(int), vol.Range(1, 100)),
-         vol.Optional("orientation"): vol.In(list(ORIENTATIONS))}
+         vol.Optional("orientation"): vol.In(list(ORIENTATIONS)), vol.Optional("mirror"): cv.boolean}
     ),
     "stop": vol.Schema({PANEL: cv.string}),
     "identify": vol.Schema({PANEL: cv.string}),
@@ -373,6 +375,8 @@ async def _register_services(hass: HomeAssistant) -> None:
             await engine.set_brightness(call.data["brightness"])
         if "orientation" in call.data:
             await engine.set_orientation(ORIENTATIONS[call.data["orientation"]])
+        if "mirror" in call.data:
+            await engine.set_mirror(call.data["mirror"])
 
     async def stop(call: ServiceCall) -> None:
         await engine_for(call).stop()
@@ -411,7 +415,7 @@ async def _register_services(hass: HomeAssistant) -> None:
         async def run(call: ServiceCall):
             try:
                 return await handler(call)
-            except NotSupported as err:
+            except (NotSupported, ValueError) as err:
                 raise ServiceValidationError(str(err)) from err
             except DriverError as err:
                 raise HomeAssistantError(str(err)) from err
@@ -508,6 +512,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             registry.async_update_device(device.id, model=driver.model, hw_version=getattr(driver, "hw_version", None))
 
     engine.on_size = _size_learned
+    engine.orientation = int(entry.options.get(CONF_ORIENTATION, 0)) & 3
+    engine.mirror = bool(entry.options.get(CONF_MIRROR, False))
+
+    @callback
+    def _store_settings(**values: Any) -> None:
+        options = {**entry.options, **values}
+        if options != entry.options:
+            hass.config_entries.async_update_entry(entry, options=options)
+
+    engine.on_settings = _store_settings
     driver.start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

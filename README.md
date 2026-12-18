@@ -46,6 +46,8 @@ Bluetooth link.
   built-in clocks, scoreboard, stopwatch and GIF slots (iPixel), or built-in scenes,
   music mode and solid colours (Hello Fairy).
 - **Library, playlists and a weekly schedule** (sunrise/sunset aware).
+- **Any way up**: turn and mirror the pictures for a device hung upside down or seen
+  from behind (see [Orientation and mirror](#orientation-and-mirror)).
 
 ## Live or smooth (iPixel panels)
 
@@ -79,6 +81,23 @@ Any ESP32 running ESPHome's Bluetooth proxy will do. A ready config is in
 metres of the device. Each proxy holds 3 connections by default, and every streaming
 device takes one.
 
+## Orientation and mirror
+
+On the Device tab, or with the *Orientation* select and the *Mirror* switch:
+
+- **Orientation** turns every picture clockwise. iPixel panels turn by themselves
+  (0, 90, 180 or 270). Other devices are turned in software right before each picture
+  is sent: any angle when the device is square (the curtain), 0 or 180 otherwise.
+- **Mirror** swaps left and right, for a device seen from behind or hung back to front.
+  It is always done in software, live frames and uploaded GIFs alike.
+
+Effects, text, clocks, Home screens, pictures, playlists and the schedule all follow.
+The preview on the page keeps showing the picture the way the room sees it. What a
+device draws by itself (its own clocks, text, scoreboard, built-in scenes and music
+mode) can be turned only by a panel that rotates on its own, and never mirrored.
+
+Both settings are kept with the device's entry and survive restarts.
+
 ## Entities
 
 - `light.*`: power, brightness, a solid colour and every effect (plus the built-in
@@ -86,7 +105,8 @@ device takes one.
 - `sensor.*_status` and `sensor.*_now_showing`.
 - `text.*_message`: type a message to show it, styled by the *Text mode* and
   *Text colour* selects.
-- `select.*_orientation` (panels that rotate), `button.*_stop`, `button.*_show_clock`, `switch.*_schedule`.
+- `select.*_orientation` and `switch.*_mirror` (see above), `button.*_stop`,
+  `button.*_show_clock`, `switch.*_schedule`.
 
 ## Actions
 
