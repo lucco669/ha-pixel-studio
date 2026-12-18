@@ -230,7 +230,7 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
         labels = {a: self._screen_label(a) for a in screens}
         return self.async_show_form(
             step_id="join",
-            data_schema=vol.Schema({vol.Required(CONF_MEMBERS, default=list(screens)[:2]): cv.multi_select(labels)}),
+            data_schema=vol.Schema({vol.Required(CONF_MEMBERS, default=_likely_pair(screens)): cv.multi_select(labels)}),
             errors=errors,
         )
 
@@ -438,6 +438,19 @@ class PixelStudioConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_WIDTH: len(layout[0]),
             CONF_HEIGHT: len(layout),
         }, {}
+
+
+def _likely_pair(screens: dict[str, dict[str, Any]]) -> list[str]:
+    """Preselect screens only when the choice is obvious: free screens (no entry of their own) of one size.
+
+    Never a screen set up on its own (joining would disable it) or screens of different sizes.
+    """
+    free = [a for a, s in screens.items() if not s.get("entry") and s.get("size")]
+    by_size: dict[Any, list[str]] = {}
+    for address in free:
+        by_size.setdefault(tuple(screens[address]["size"]), []).append(address)
+    groups = [g for g in by_size.values() if len(g) >= 2]
+    return groups[0][: joined.MAX_MEMBERS] if len(groups) == 1 else []
 
 
 def _tuya_schema(defaults: dict[str, Any], *, with_id: bool = True) -> vol.Schema:
