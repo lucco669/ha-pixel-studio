@@ -604,7 +604,8 @@ async def ws_devices_add(hass, connection, msg):
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "pixel_studio/devices/identify",
-        vol.Required("address"): vol.All(str, vol.Match(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")),
+        # A Bluetooth address, or the device id of a Wi-Fi device we already drive.
+        vol.Required("address"): vol.All(str, vol.Match(r"^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}|[0-9A-Za-z]{10,32})$")),
         vol.Optional("driver"): vol.In(list(DRIVERS)),
     }
 )
@@ -618,7 +619,7 @@ async def ws_devices_identify(hass, connection, msg):
     if address in _engines(hass):
         await _engines(hass)[address].identify()
         return {"ok": True}
-    if not msg.get("driver"):
+    if not msg.get("driver") or ":" not in address:
         raise ValueError("Pixel Studio has no driver for this device")
     owner = other_owner(hass, address, msg["driver"])
     if owner:

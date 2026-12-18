@@ -129,7 +129,11 @@ export class DevicesTab extends Tab {
             const [label, cls] = STATUS[x.status] || STATUS.unknown;
             const owner = x.status === "in_use" || x.status === "other" ? (x.owner ? ` (${esc(x.owner)})` : "") : "";
             const fam = x.family_name ? `${esc(x.family_name)}${x.app && x.app !== "various" && x.app !== "varies" ? ` · app: ${esc(x.app)}` : ""}` : x.uuids?.length ? `services ${x.uuids.map((u) => esc(u.slice(4, 8))).join(", ")}` : "";
-            const heard = x.heard.length
+            const heard = x.transport === "wifi"
+              ? x.link?.connected
+                ? `<span>connected over ${esc(x.link.source || "Wi-Fi")}</span>`
+                : `<span class="sub">not connected${x.link?.error ? ` (${esc(x.link.error)})` : ""}</span>`
+              : x.heard.length
               ? x.heard
                   .map((h) => `<span class="${h.source === x.best ? "dv-best" : ""}">${bars(h.rssi)}<span class="src">${esc(names[h.source] || h.source)}</span> ${h.rssi ?? "?"} dBm${h.age_s != null && h.age_s > 5 ? `, ${esc(age(h.age_s))}` : ""}${h.connectable ? "" : " (listens only)"}</span>`)
                   .join("")

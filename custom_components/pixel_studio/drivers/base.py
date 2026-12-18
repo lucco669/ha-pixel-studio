@@ -79,6 +79,8 @@ class Driver:
 
     FAMILY: ClassVar[Family]
     CAPS: ClassVar[frozenset[str]] = frozenset()
+    # How the device is reached: "bluetooth" (address = MAC) or "wifi" (address = device id).
+    TRANSPORT: ClassVar[str] = "bluetooth"
     # Rough seconds a full frame takes, for the page ("about 1 picture a second").
     FRAME_SECONDS: ClassVar[float] = 0.2
 

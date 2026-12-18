@@ -467,7 +467,7 @@ def other_owner(hass: HomeAssistant, address: str, family: str) -> str | None:
 
 
 # Integrations that may hold the same devices.
-OWNERS = {"hello_fairy": ("curtain_studio", "hello_fairy_ble")}
+OWNERS = {"hello_fairy": ("curtain_studio", "hello_fairy_ble"), "tuya_panels": ("tuya_local",)}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -477,7 +477,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if owner:
         raise ConfigEntryError(
             f"{address} is already driven by the {owner} integration. Disable that entry first: "
-            "a Bluetooth device takes one connection at a time."
+            "the device takes one connection at a time."
         )
     driver = create_driver(hass, family, address, entry.title, dict(entry.data))
     engine = PanelEngine(hass, driver, entry.title)

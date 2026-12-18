@@ -4,10 +4,11 @@
     "step": {
       "user": {
         "title": "Pixel Studio",
-        "description": "Pick a device Home Assistant hears over Bluetooth, or enter its address by hand. The Pixel Studio page (Devices tab) shows every device each Bluetooth proxy hears.",
+        "description": "Pick a Bluetooth device in range, enter a Bluetooth address by hand, or add Wi-Fi light panels. The Pixel Studio page (Devices tab) shows every device each Bluetooth proxy hears.",
         "menu_options": {
           "pick": "Pick a device in range",
-          "manual": "Enter the address by hand"
+          "manual": "Enter the address by hand",
+          "tuya": "Add Wi-Fi light panels (Tuya, LSC Smart Connect)"
         }
       },
       "confirm": {
@@ -29,16 +30,60 @@
           "address": "Bluetooth address",
           "size": "Panel size"
         }
+      },
+      "tuya": {
+        "title": "Wi-Fi light panels",
+        "description": "Found {count} Tuya devices on your network that are not set up here yet. Pick the panels' controller. Its IP address is easiest to match in your router or the phone app's device info.",
+        "data": {
+          "device_id": "Device"
+        }
+      },
+      "tuya_device": {
+        "title": "Wi-Fi light panels",
+        "description": "The panels must be set up in the LSC Smart Connect, Smart Life or Tuya app first. The device id and the 16-character local key come from Tuya's cloud: with Home Assistant's Tuya or Xtend Tuya integration, download the device's diagnostics and look for \"id\" and \"local_key\" (tinytuya's wizard shows them too). Pixel Studio then talks to the panels only on your network.\n\nPanel layout: one row of panel numbers per line, rows separated by /, '-' for a gap. Panels are numbered 0, 1, 2 ... along the chain from the controller, so link them in one line (each panel touching at most two others) to give every panel its own colour. The default suits 6 panels in 3x2 with the controller at the top right.",
+        "data": {
+          "host": "IP address",
+          "device_id": "Device id",
+          "local_key": "Local key",
+          "protocol": "Protocol version",
+          "layout": "Panel layout"
+        },
+        "data_description": {
+          "layout": "Example: 2 1 0 / 3 4 5"
+        }
+      },
+      "reconfigure": {
+        "title": "Wi-Fi light panels",
+        "description": "Change the address, key or panel layout. The connection is checked before saving.",
+        "data": {
+          "host": "IP address",
+          "local_key": "Local key",
+          "protocol": "Protocol version",
+          "layout": "Panel layout"
+        },
+        "data_description": {
+          "layout": "Example: 2 1 0 / 3 4 5"
+        }
       }
     },
     "abort": {
       "already_configured": "This device is already set up.",
       "already_in_progress": "This device is already being set up.",
       "not_supported": "Pixel Studio has no driver for this device yet.",
-      "in_use": "This device is already driven by the {owner} integration. Disable that entry first: a Bluetooth device takes one connection at a time."
+      "in_use": "This device is already driven by the {owner} integration. Disable that entry first: the device takes one connection at a time.",
+      "not_reconfigurable": "Only Wi-Fi devices have settings to change here.",
+      "reconfigure_successful": "Saved. The panels reconnect with the new settings."
     },
     "error": {
-      "bad_address": "Enter an address like 0B:15:33:66:5B:F2."
+      "bad_address": "Enter an address like 0B:15:33:66:5B:F2.",
+      "bad_host": "Enter the panels' IP address.",
+      "bad_device_id": "A Tuya device id is 10 to 32 letters and digits.",
+      "bad_key": "The local key has exactly 16 characters.",
+      "bad_layout": "Use panel numbers separated by spaces, rows separated by /, for example 2 1 0 / 3 4 5.",
+      "too_many_panels": "The controller has fewer segments than the highest panel number in the layout.",
+      "cannot_connect": "The device did not answer at this address. Check the IP and that it is online.",
+      "wrong_key": "The device answered but rejected the key. Check the local key and protocol version.",
+      "no_paint": "The device answered, but it has no per-segment colour (data point 61). It is not a panel or strip controller Pixel Studio can drive."
     }
   },
   "entity": {

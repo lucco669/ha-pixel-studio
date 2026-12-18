@@ -9,10 +9,12 @@ from homeassistant.core import HomeAssistant
 from .base import Driver, DriverError, Family, NotSupported
 from .fairy import FairyDriver
 from .ipixel import IPixelDriver
+from .tuya_panels import TuyaPanelsDriver
 
 DRIVERS: dict[str, type[Driver]] = {
     IPixelDriver.FAMILY.id: IPixelDriver,
     FairyDriver.FAMILY.id: FairyDriver,
+    TuyaPanelsDriver.FAMILY.id: TuyaPanelsDriver,
 }
 DEFAULT_DRIVER = IPixelDriver.FAMILY.id
 
@@ -31,6 +33,8 @@ def create(hass: HomeAssistant, family: str | None, address: str, name: str, opt
 def match(name: str | None, uuids: Any = (), manufacturer_ids: Any = ()) -> type[Driver] | None:
     """The driver for a Bluetooth advertisement, if we have one."""
     for cls in DRIVERS.values():
+        if cls.TRANSPORT != "bluetooth":
+            continue
         if cls.FAMILY.matches(name, list(uuids or ()), manufacturer_ids):
             return cls
     return None

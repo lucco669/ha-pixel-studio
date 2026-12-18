@@ -149,6 +149,7 @@ def scan(hass: HomeAssistant, *, everything: bool = False) -> dict[str, Any]:
         )
         facts = engine.driver.facts()
         entry["link"] = {k: facts.get(k) for k in ("connected", "source", "rssi", "error")}
+        entry["transport"] = engine.driver.TRANSPORT
 
     out: list[dict[str, Any]] = []
     for address, d in devices.items():
@@ -184,6 +185,7 @@ def scan(hass: HomeAssistant, *, everything: bool = False) -> dict[str, Any]:
                 "heard": heard,
                 "best": best["source"] if best else None,
                 "link": d.get("link"),
+                "transport": d.get("transport", "bluetooth"),
                 "uuids": sorted(d["uuids"])[:6],
                 "manufacturer_ids": sorted(d["manufacturer_ids"])[:4],
             }

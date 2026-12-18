@@ -20,7 +20,7 @@ class EngineEntity(Entity):
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, engine.address)},
-            connections={(CONNECTION_BLUETOOTH, engine.address)},
+            connections={(CONNECTION_BLUETOOTH, engine.address)} if engine.driver.TRANSPORT == "bluetooth" else set(),
             name=engine.name,
             manufacturer=engine.driver.FAMILY.manufacturer,
             model=engine.driver.model,

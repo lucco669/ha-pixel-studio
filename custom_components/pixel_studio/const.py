@@ -7,6 +7,14 @@ CONF_DRIVER = "driver"  # device family id (drivers.DRIVERS); missing = ipixel
 CONF_WIDTH = "width"
 CONF_HEIGHT = "height"
 
+# Wi-Fi (Tuya local protocol) devices.
+CONF_HOST = "host"
+CONF_DEVICE_ID = "device_id"
+CONF_LOCAL_KEY = "local_key"
+CONF_PROTOCOL = "protocol"
+CONF_LAYOUT = "layout"
+CONF_SEGMENTS = "segments"
+
 # Until the panel has told us its size (and for previews with no panel at all).
 DEFAULT_SIZE = (32, 32)
 
