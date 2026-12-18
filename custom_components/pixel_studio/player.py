@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -183,7 +184,7 @@ class PanelEngine:
             "showing": self.showing,
             "status": dict(self.status),
             "frame": frame_to_b64(self.last_frame),
-            "link": self.driver.facts(),
+            "link": named_facts(self.hass, self.driver.facts()),
             "device": device_facts(self.driver),
         }
 
@@ -653,6 +654,41 @@ class PanelEngine:
         await self.driver.identify()
         if self.showing == "picture":
             await self.send(self.last_frame, force=True)
+
+
+def _scanner_names(hass: HomeAssistant) -> dict[str, str]:
+    try:
+        from homeassistant.components import bluetooth  # noqa: PLC0415
+
+        scanners = bluetooth.async_current_scanners(hass)
+    except Exception:  # noqa: BLE001 - no Bluetooth (or tests)
+        return {}
+    out = {}
+    for scanner in scanners:
+        name = re.sub(r"\s*\([0-9A-Fa-f:]{17}\)$", "", getattr(scanner, "name", "") or "")
+        if name:
+            out[str(scanner.source).upper()] = name
+    return out
+
+
+def named_facts(hass: HomeAssistant, facts: dict[str, Any]) -> dict[str, Any]:
+    """Add "via": the adapter or proxy name for the link (and for each joined screen)."""
+    names: dict[str, str] | None = None
+
+    def via(source: Any) -> str | None:
+        nonlocal names
+        if not source:
+            return None
+        if names is None:
+            names = _scanner_names(hass)
+        return names.get(str(source).upper(), str(source))
+
+    members = facts.get("members")
+    if members:
+        members = [{**m, "via": via(m.get("source"))} for m in members]
+        vias = list(dict.fromkeys(v for v in (m["via"] for m in members) if v))
+        return {**facts, "members": members, "via": ", ".join(vias) or None}
+    return {**facts, "via": via(facts.get("source"))}
 
 
 def device_facts(driver: Driver) -> dict[str, Any]:

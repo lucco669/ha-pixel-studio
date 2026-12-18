@@ -211,13 +211,13 @@ class EffectsTab extends Tab {
     };
     const admin = this.app.isAdmin;
     box.innerHTML = `<h3><ha-icon icon="${esc(e.icon || "mdi:creation")}"></ha-icon>${esc(e.name)}
-        ${e.loopable ? `<span class="tag smooth" style="margin-left:4px">gif</span>` : ""}
+        ${e.loopable && this.app.caps.has("gif") ? `<span class="tag smooth" style="margin-left:4px">gif</span>` : ""}
         <span style="flex:1"></span><button class="link" id="ep_reset">Reset</button>
         <button class="iconbtn" id="ep_close" title="Close"><ha-icon icon="mdi:close"></ha-icon></button></h3>
       <div class="hint">${esc(e.description)}</div>
       ${e.params?.length ? `<div class="pfields">${e.params.map(field).join("")}</div>` : `<div class="hint" style="margin-top:8px">This effect has no settings.</div>`}
       ${e.loopable && this.app.caps.has("gif") ? playbackHtml("ep_playback", this.playback) : ""}
-      ${e.loopable && admin ? `<div class="row"><button class="sec" id="ep_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button></div>` : ""}`;
+      ${e.loopable && admin && this.app.caps.has("slots") ? `<div class="row"><button class="sec" id="ep_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button></div>` : ""}`;
     box.querySelector("#ep_close").addEventListener("click", () => {
       this.paramsClosed = true;
       this._placeParams(false);
@@ -372,7 +372,7 @@ class GalleryTab extends Tab {
     box.innerHTML = `<h3>${esc(e.name)} <span class="muted" style="font-weight:400;font-size:13px">· ${esc(this.catName[e.category] || title(e.category))}${e.animated ? ` · animation, ${esc(e.frames)} frames` : " · picture"}</span></h3>
       ${e.animated && this.app.caps.has("gif") ? playbackHtml("ga_playback", this.playback) : ""}
       <div class="row"><button class="sec" id="ga_edit"><ha-icon icon="mdi:draw"></ha-icon>Edit in Draw</button>
-        ${admin && e.animated ? `<button class="sec" id="ga_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button>` : ""}</div>`;
+        ${admin && e.animated && this.app.caps.has("slots") ? `<button class="sec" id="ga_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button>` : ""}</div>`;
     wireControls(box, (name, v) => {
       if (name !== "ga_playback") return;
       this.playback = v;
@@ -573,7 +573,7 @@ class ImageTab extends Tab {
         </div>
         <div class="row"><button class="sec" id="im_reset"><ha-icon icon="mdi:restore"></ha-icon>Reset</button>
           <button class="sec" id="im_draw"><ha-icon icon="mdi:draw"></ha-icon>Edit in Draw</button>
-          ${this.app.isAdmin ? `<button class="sec" id="im_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button>` : ""}
+          ${this.app.isAdmin && this.app.caps.has("slots") ? `<button class="sec" id="im_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button>` : ""}
           <button class="sec" id="im_new"><ha-icon icon="mdi:image-plus"></ha-icon>Other image</button></div>
       </div>
       <p class="hint">Full colour. Bold shapes, logos, emoji and pixel art read best at this size; for photos try Fill and a little zoom.</p>`;

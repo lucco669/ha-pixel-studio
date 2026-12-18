@@ -4,6 +4,10 @@ const V = new URL(import.meta.url).search;
 const ui = await import(new URL(`./ui.js${V}`, import.meta.url).href);
 const { Tab, thumb, esc, segHtml, wireControls, setSeg, rangeHtml, wireRange, setRange, dialog } = ui;
 
+// Joined screens: one block per screen, filled from the snapshot.
+const SCREENS = `<div id="dv_screens" class="hide"></div>`;
+const r0 = (v) => (v === null || v === undefined ? "-" : String(v));
+
 const ago = (iso) => {
   if (!iso) return "-";
   const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -93,7 +97,8 @@ export class DeviceTab extends Tab {
       return `${head}${color}${scenes}${music}
       <h3>Connection</h3>
       <div class="statgrid" id="dv_link"></div>
-      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
+      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>
+      ${SCREENS}`;
     }
     return `${head}${scenes}${music}
 
@@ -127,7 +132,8 @@ export class DeviceTab extends Tab {
 
       <h3>Bluetooth link</h3>
       <div class="statgrid" id="dv_link"></div>
-      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
+      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>
+      ${SCREENS}`;
   }
   mount() {
     this.$("#dv_blink").addEventListener("click", () => this.app.native({ command: "identify" }, "Blinked"));
@@ -154,6 +160,16 @@ export class DeviceTab extends Tab {
     this.$$("#dv_sw [data-col]").forEach((b) => b.addEventListener("click", () => showColor(b.dataset.col)));
     this.$("#dv_col")?.addEventListener("change", (ev) => showColor(ev.target.value));
     this._mountPanel();
+    this.$("#dv_screens").addEventListener("click", async (ev) => {
+      const b = ev.target.closest("[data-blink]");
+      if (!b) return;
+      b.disabled = true;
+      try {
+        await this.app.ws({ type: "pixel_studio/devices/identify", address: b.dataset.blink });
+        this.app.toast("Blinked");
+      } catch {}
+      b.disabled = false;
+    });
     this._status();
   }
   _mountPanel() {
@@ -283,11 +299,15 @@ export class DeviceTab extends Tab {
     if (this.app.shadowRoot.activeElement !== this.$("#dv_bri") && snap.brightness !== undefined && snap.brightness !== null) setRange(this.pane, "dv_bri", snap.brightness, "%");
     if (this.$("#dv_rot")) setSeg(this.pane, "dv_rot", this._orientation());
     if (this.$("#dv_mirror")) this.$("#dv_mirror").checked = !!snap.mirror;
+    const members = Array.isArray(link.members) ? link.members : null;
+    const up = members ? members.filter((m) => m.connected && !m.catching_up).length : 0;
     const cells = [
-      [link.connected ? "connected" : link.available === false ? "out of reach" : "not connected", "link"],
-      [link.source || "-", "via"],
-      [link.rssi ?? "-", "RSSI dBm"],
-      [link.mtu ?? "-", "MTU"],
+      members
+        ? [up === members.length ? "connected" : `${up} of ${members.length} screens`, "link"]
+        : [link.connected ? "connected" : link.available === false ? "out of reach" : "not connected", "link"],
+      [link.via || link.source || "-", "via"],
+      [link.rssi ?? "-", members ? "weakest RSSI dBm" : "RSSI dBm"],
+      members ? [members.length, "screens"] : [link.mtu ?? "-", "MTU"],
       [r1(st.fps), "frames / s"],
       [r1(st.last_upload_s, 2), "last upload s"],
       [st.frames_sent ?? "-", "frames sent"],
@@ -295,9 +315,50 @@ export class DeviceTab extends Tab {
       [`${snap.width ?? "?"}×${snap.height ?? "?"}`, "LEDs"],
     ];
     this.$("#dv_link").innerHTML = cells.map(([v, l]) => `<div class="stat"><b title="${esc(v)}">${esc(v)}</b>${esc(l)}</div>`).join("");
+    this._screens(members, link.arrangement);
     const err = link.error || st.error;
     const bar = this.$("#dv_err");
     bar.classList.toggle("hide", !err);
     bar.querySelector("span").textContent = err || "";
+  }
+  _screens(members, arrangement) {
+    const box = this.$("#dv_screens");
+    if (!box) return;
+    box.classList.toggle("hide", !members);
+    if (!members) return;
+    const n = members.length;
+    const where = (i) => {
+      if (n === 2) return arrangement === "column" ? ["top", "bottom"][i] : ["left", "right"][i];
+      return arrangement === "column" ? `${i + 1}. from the top` : `${i + 1}. from the left`;
+    };
+    const admin = this.app.isAdmin;
+    const html = members
+      .map((m, i) => {
+        const state = m.catching_up ? (m.connected ? "catching up" : "reconnecting") : m.connected ? "connected" : m.available === false ? "out of reach" : "not connected";
+        const cells = [
+          [state, "link"],
+          [m.via || m.source || "-", "via"],
+          [r0(m.rssi), "RSSI dBm"],
+          [r0(m.mtu), "MTU"],
+          ["\u0000" + i, "pictures sent"],
+          [m.pipeline > 1 ? "overlapped" : m.pipeline === 1 ? "one by one" : "-", "frames"],
+        ];
+        const short = String(m.address || "").replace(/:/g, "").slice(-4);
+        return `<div class="scr"><div class="row" style="margin:14px 0 0;align-items:center">
+            <b>Screen ${i + 1}</b><span class="lbl">${esc(where(i))} · ${esc(short)}</span><span style="flex:1"></span>
+            ${admin ? `<button class="sec" data-blink="${esc(m.address)}" title="Flash only this screen"><ha-icon icon="mdi:flash-outline"></ha-icon>Blink</button>` : ""}</div>
+          <div class="statgrid">${cells.map(([v, l]) => `<div class="stat"><b title="${esc(v)}">${esc(v)}</b>${esc(l)}</div>`).join("")}</div>
+          ${m.error ? `<div class="errbar" style="margin-top:6px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${esc(m.error)}</span></div>` : ""}</div>`;
+      })
+      .join("");
+    const head = `<h3>Screens</h3><p class="hint" style="margin-top:0">Each screen has its own Bluetooth link. One that drops out reconnects by itself and catches up; the others keep playing.
+      To change the order or put them side by side or stacked, open Pixel Studio in Settings, Devices &amp; services and choose Reconfigure on this entry.</p>`;
+    const next = head + html;
+    // Rebuild only when something but the counters changed, so the buttons are not replaced every frame.
+    if (next !== this._screensHtml) {
+      this._screensHtml = next;
+      box.innerHTML = next.replace(/ title="\u0000\d+"/g, "").replace(/>\u0000(\d+)</g, (_, i) => `><span data-up="${i}"></span><`);
+    }
+    box.querySelectorAll("[data-up]").forEach((e) => (e.textContent = r0(members[Number(e.dataset.up)]?.uploads)));
   }
 }

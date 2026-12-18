@@ -309,6 +309,12 @@ class PixelStudioPanel extends HTMLElement {
 
   /** Show only the tabs that make sense for the selected device. */
   _applyTabs() {
+    // Long screens (joined screens, 128x16 and up): the preview gets the whole width and
+    // the picture tiles get fewer, wider columns, so they are not thin strips.
+    const layout = this.shadowRoot.querySelector(".layout");
+    const { w, h } = this.size;
+    layout?.classList.toggle("wide", w >= h * 3);
+    layout?.classList.toggle("tall", h >= w * 3);
     const bar = this.$("tabbar");
     if (!bar) return;
     const matrix = isMatrix(this.size);
@@ -518,9 +524,12 @@ class PixelStudioPanel extends HTMLElement {
     const pill = this.$("pill");
     if (!pill) return;
     if (!this.previewing && !note) {
-      const up = this.snapshot?.link?.connected !== false;
-      pill.className = up ? "pill live" : "pill down";
-      this.$("pilltext").textContent = up ? "Live on panel" : "Panel not connected";
+      const link = this.snapshot?.link;
+      const members = Array.isArray(link?.members) ? link.members : null;
+      const on = members ? members.filter((m) => m.connected).length : link?.connected !== false ? 1 : 0;
+      const all = on === (members?.length || 1);
+      pill.className = all ? "pill live" : on ? "pill" : "pill down";
+      this.$("pilltext").textContent = all ? (members ? "Live on all screens" : "Live on panel") : on ? `${on} of ${members.length} screens connected` : members ? "Screens not connected" : "Panel not connected";
       pill.title = "";
       return;
     }
@@ -559,13 +568,16 @@ class PixelStudioPanel extends HTMLElement {
     this.$("power").classList.toggle("on", link.power !== false);
     this.$("power").title = link.power === false ? "Turn the panel on" : "Turn the panel off";
     const set = (id, v) => (this.$(id).textContent = v === null || v === undefined || v === "" ? "-" : v);
-    set("s_link", link.connected ? "connected" : link.available === false ? "out of reach" : "idle");
+    const screens = Array.isArray(link.members) ? link.members : null;
+    const up = screens ? screens.filter((m) => m.connected && !m.catching_up).length : 0;
+    set("s_link", screens ? (up === screens.length ? "connected" : `${up} of ${screens.length} screens`) : link.connected ? "connected" : link.available === false ? "out of reach" : "idle");
     set("s_fps", num(s.fps));
     set("s_up", num(s.last_upload_s, 2));
     set("s_rssi", link.rssi);
-    set("s_mtu", link.mtu);
+    const mtus = screens ? screens.map((m) => m.mtu).filter(Boolean) : [];
+    set("s_mtu", screens ? (mtus.length ? Math.min(...mtus) : null) : link.mtu);
     set("s_frames", s.frames_sent);
-    set("s_src", link.source);
+    set("s_src", link.via || link.source);
     if (!this.previewing) this._pill();
     this._renderSched();
     this.emit("snapshot");

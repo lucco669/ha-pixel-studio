@@ -47,7 +47,7 @@ RETRY_MAX_S = 20.0
 # ESPHome proxy that held two of the screens and refused the third until all links were
 # dropped and made again. Every REGROUP_EVERY failures (at most every REGROUP_S) the
 # others drop their links too, so they all connect afresh.
-REGROUP_EVERY = 4
+REGROUP_EVERY = 2
 REGROUP_S = 120.0
 
 FAMILY = Family(
@@ -288,15 +288,30 @@ class JoinedDriver(Driver):
 
     def facts(self) -> dict[str, Any]:
         parts = [
-            {"address": m.address, **m.facts(), **({"error": f.error} if f.error else {}), "catching_up": not f.healthy}
-            for m, f in zip(self.members, self.feeds, strict=True)
+            {
+                "address": m.address,
+                **m.facts(),
+                **({"error": f.error} if f.error else {}),
+                "catching_up": not f.healthy,
+                "box": list(box),
+            }
+            for m, f, box in zip(self.members, self.feeds, self._boxes, strict=True)
         ]
         rssi = [p["rssi"] for p in parts if p.get("rssi") is not None]
+        error = next((p for p in parts if p.get("error")), None)
+        text = None
+        if error is not None:
+            short = error["address"].replace(":", "")[-4:]
+            why = str(error["error"]).split("; ")[0]
+            why = why if len(why) <= 160 else why[:157] + "..."
+            others = any(p.get("connected") for p in parts if p is not error)
+            text = f"Screen {short} {'is reconnecting' if error['catching_up'] else 'has a problem'}{', the others keep playing' if others else ''}: {why}"
         return {
             "available": self.available,
             "connected": self.connected,
             "power": self.power,
-            "error": next((f"{p['address']}: {p['error']}" for p in parts if p.get("error")), None),
+            "arrangement": self.arrangement,
+            "error": text,
             "source": ", ".join(str(p.get("source")) for p in parts if p.get("source")) or None,
             "rssi": min(rssi) if rssi else None,
             "members": parts,

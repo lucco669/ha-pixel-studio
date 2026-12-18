@@ -13,7 +13,7 @@ ESPHome Bluetooth proxy near the device.
 | Device | Phone app | Bluetooth name | What works |
 |---|---|---|---|
 | iPixel Color LED panels (16x16 to 448x32), also Action's B.K. Light "LED fun screen" (64x16, item 3226274) | iPixel Color | `LED_BLE_*` | live frames (5 to 10 fps), GIFs it plays by itself, GIF slots, its own clocks, scoreboard, stopwatch, brightness, orientation |
-| Joined screens: 2 to 4 iPixel screens as one picture, side by side or stacked (the app's "double fun") | - | (its screens) | live frames, everything streamed (GIFs, clocks, text), brightness, power; Blink lights the screens red, green, blue, yellow in their order |
+| Joined screens: 2 to 4 iPixel screens as one picture, side by side or stacked (the app's "double fun") | - | (its screens) | live frames, everything streamed (GIFs, clocks, text), brightness, power; Blink lights the screens red, green, blue, yellow in their order; a screen that drops out reconnects and catches up while the others keep playing, and the Device tab shows every screen's link |
 | Hello Fairy 20x20 LED curtain | Hello Fairy | `Hello Fairy-*` | live frames (about 1 s for a full picture, faster when few pixels change), its 106 built-in scenes, music mode, solid colours |
 
 Recognised but not driven yet: CoolLED signs and flexible screens, LED name badges,

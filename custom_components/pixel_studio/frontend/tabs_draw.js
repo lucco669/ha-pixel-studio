@@ -90,7 +90,7 @@ export class DrawTab extends Tab {
             <label><input type="checkbox" id="dr_onion"> Onion skin</label>
             <button class="sec" id="dr_play"><ha-icon icon="mdi:play-circle-outline"></ha-icon>Preview</button></div>
           ${playbackHtml("dr_playback", this.playback)}
-          ${this.app.isAdmin ? `<div class="row"><button class="sec" id="dr_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button></div>` : ""}
+          ${this.app.isAdmin && this.app.caps.has("slots") ? `<div class="row"><button class="sec" id="dr_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button></div>` : ""}
         </div>
         <div class="row"><label><input type="checkbox" id="dr_live"> Live: send to the panel after every stroke</label></div>
         <p class="hint">Keys: <kbd>B</kbd> pencil, <kbd>L</kbd> line, <kbd>R</kbd> box, <kbd>F</kbd> fill, <kbd>I</kbd> pick, <kbd>E</kbd> eraser, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo.

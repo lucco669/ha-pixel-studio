@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .entity import EngineEntity
+from .player import named_facts
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
@@ -29,7 +30,11 @@ class StatusSensor(EngineEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         s = self.engine.status
-        link = self.engine.driver.facts()
+        link = named_facts(self.hass, self.engine.driver.facts())
+        screens = {
+            m["address"]: "reconnecting" if m.get("catching_up") else "connected" if m.get("connected") else "not connected"
+            for m in link.get("members") or []
+        }
         return {
             "job": s["job"],
             "fps": s["fps"],
@@ -42,9 +47,9 @@ class StatusSensor(EngineEntity, SensorEntity):
             "size": f"{self.engine.width}x{self.engine.height}",
             "device": self.engine.driver.FAMILY.name,
             "connected": link.get("connected"),
-            "via": link.get("source"),
+            "via": link.get("via"),
             "rssi": link.get("rssi"),
-            "mtu": link.get("mtu"),
+            **({"screens": screens} if screens else {"mtu": link.get("mtu")}),
         }
 
 

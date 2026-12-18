@@ -501,6 +501,14 @@ ha-icon { --mdc-icon-size: 20px; }
 :host([embedded]) .top { display:none; }
 .layout { display:grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); gap:var(--fe-gap); padding:var(--fe-gap); max-width:1500px; margin:0 auto; align-items:start; }
 @media (max-width: 920px) { .layout { grid-template-columns: 1fr; padding:10px; gap:10px; } }
+.layout.wide { grid-template-columns: minmax(0, 1fr); }
+.layout.wide .stage { position:static; }
+.layout.wide .pill { position:static; align-self:flex-start; margin-top:6px; }
+.layout.wide .screen { display:flex; flex-direction:column; }
+.layout.wide .grid-cards { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.layout.wide .strip .tile { width:160px; }
+.layout.tall .tile canvas { max-height:220px; object-fit:contain; }
+.layout.tall .strip .tile canvas { max-height:96px; }
 .card { background: var(--card-background-color); border-radius: var(--ha-card-border-radius, var(--fe-r));
   box-shadow: var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.2)); border: var(--ha-card-border-width, 0) solid var(--divider-color); }
 .stage { position:sticky; top:12px; padding:14px; display:flex; flex-direction:column; gap:12px; }
