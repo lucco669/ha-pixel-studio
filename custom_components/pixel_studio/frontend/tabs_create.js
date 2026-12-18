@@ -22,6 +22,15 @@ function catList(cats) {
 }
 
 // ===================================================================== Effects
+// Effects made of large colour fields: the ones that still look like something on a handful of
+// zones (light panels: 3x2). Fine detail (text, sprites, stars) turns into noise there.
+const ZONE_EFFECTS = new Set([
+  "plasma", "rainbow_wave", "kaleidoscope", "metaballs", "lava_lamp", "breathe", "twinkle",
+  "fire", "ocean", "aurora", "thunderstorm", "fireflies", "candles", "underwater",
+  "galaxy", "nebula", "clouds", "sunrise", "color_wash", "glow_orbs",
+  "disco", "confetti", "heartbeat", "baubles",
+]);
+
 class EffectsTab extends Tab {
   static id = "effects";
   static label = "Effects";
@@ -38,6 +47,7 @@ class EffectsTab extends Tab {
     app.on((what) => {
       if (what === "size" && this._mounted && this.effects) {
         this.cache = {};
+        this._chips();
         this._grid();
         if (this.sel && app.current === this) this.preview();
       }
@@ -48,6 +58,7 @@ class EffectsTab extends Tab {
       <div class="grid-cards" id="ef_grid"><div class="hint">Loading effects…</div></div>
       <div class="paramsbox inline hide" id="ef_params"></div>
       <p class="hint" style="margin-top:14px">Effects are drawn in Home Assistant and streamed to the panel, as fast as Bluetooth allows (a few frames a second).
+      On light panels and other devices with a few zones, only effects made of big colour fields are listed.
       Effects marked <b>GIF</b> repeat exactly, so they can also play as a <b>Smooth GIF</b> that the panel loops by itself.</p>`;
   }
   async mount() {
@@ -60,10 +71,7 @@ class EffectsTab extends Tab {
     }
     this.effects = cat.effects || [];
     this.cats = catList(cat.categories);
-    const count = (c) => this.effects.filter((e) => c === "all" || e.category === c).length;
-    this.$("#ef_f").innerHTML = [["all", "All", ""], ...this.cats.filter(([k]) => count(k))]
-      .map(([k, l, icon]) => `<button class="fchip ${k === this.filter ? "on" : ""}" data-f="${esc(k)}">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ""}${esc(l)}<span class="n">${count(k)}</span></button>`)
-      .join("");
+    this._chips();
     this.$("#ef_f").addEventListener("click", (ev) => {
       const b = ev.target.closest("[data-f]");
       if (!b) return;
@@ -76,10 +84,23 @@ class EffectsTab extends Tab {
   show() {
     if (this.sel) this.preview();
   }
+  /** Effects that read well on this device: all on a pixel matrix, colour fields on a few zones. */
+  get usable() {
+    const { w, h } = this.app.size;
+    return w >= 8 && h >= 8 ? this.effects : this.effects.filter((e) => ZONE_EFFECTS.has(e.id));
+  }
+  _chips() {
+    const list = this.usable;
+    const count = (c) => list.filter((e) => c === "all" || e.category === c).length;
+    if (this.filter !== "all" && !count(this.filter)) this.filter = "all";
+    this.$("#ef_f").innerHTML = [["all", "All", ""], ...this.cats.filter(([k]) => count(k))]
+      .map(([k, l, icon]) => `<button class="fchip ${k === this.filter ? "on" : ""}" data-f="${esc(k)}">${icon ? `<ha-icon icon="${esc(icon)}"></ha-icon>` : ""}${esc(l)}<span class="n">${count(k)}</span></button>`)
+      .join("");
+  }
   _grid() {
     this.stops.forEach((s) => s());
     this.stops = [];
-    const list = this.effects.filter((e) => this.filter === "all" || e.category === this.filter);
+    const list = this.usable.filter((e) => this.filter === "all" || e.category === this.filter);
     const grid = this.$("#ef_grid");
     const box = this.$("#ef_params");
     if (box.parentNode === grid) grid.after(box);

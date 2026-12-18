@@ -80,9 +80,16 @@ export class DeviceTab extends Tab {
       <div class="field"><label>Sensitivity</label>${rangeHtml("dv_msens", { min: 1, max: 100, value: this.music.sensitivity })}</div>
       <div class="row"><button class="act" id="dv_musicgo"><ha-icon icon="mdi:music"></ha-icon>Start music mode</button></div>`
       : "";
+    const SW = ["#ffffff", "#ffb46b", "#ff2a00", "#ff8800", "#ffe100", "#4cff00", "#00ffb0", "#00c8ff", "#0040ff", "#8a00ff", "#ff00c8"];
+    const color = caps.has("solid")
+      ? `<h3>Colour</h3>
+      <p class="hint" style="margin-top:0">One colour on the whole device. For moving colours, use Effects.</p>
+      <div class="filters" id="dv_sw">${SW.map((c) => `<button class="fchip" data-col="${c}" title="${c}" style="background:${c};width:34px;height:30px;padding:0"></button>`).join("")}
+        <input type="color" id="dv_col" value="#ff8800" title="Any colour" style="width:44px;height:30px;border:none;background:none;padding:0"></div>`
+      : "";
     if (!caps.has("native_clock")) {
-      return `${head}${scenes}${music}
-      <h3>Bluetooth link</h3>
+      return `${head}${color}${scenes}${music}
+      <h3>Connection</h3>
       <div class="statgrid" id="dv_link"></div>
       <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
     }
@@ -138,6 +145,12 @@ export class DeviceTab extends Tab {
       this.app.stopPreview();
       this.app.native({ command: "music", mode: this.music.mode, sensitivity: this.music.sensitivity }, "Music mode on");
     });
+    const showColor = (c) => {
+      this.app.stopPreview();
+      this.app.native({ command: "color", value: c }, "Colour shown");
+    };
+    this.$$("#dv_sw [data-col]").forEach((b) => b.addEventListener("click", () => showColor(b.dataset.col)));
+    this.$("#dv_col")?.addEventListener("change", (ev) => showColor(ev.target.value));
     this._mountPanel();
     this._status();
   }

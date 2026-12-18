@@ -320,7 +320,7 @@ async def ws_slot(hass, connection, msg):
         vol.Required("type"): "pixel_studio/native",
         PANEL: ANY_PANEL,
         vol.Required("command"): vol.In(
-            ["brightness", "power", "orientation", "clock", "scoreboard", "timer", "scene", "music", "identify"]
+            ["brightness", "power", "orientation", "clock", "scoreboard", "timer", "scene", "music", "identify", "color"]
         ),
         vol.Optional("scene"): vol.All(int, vol.Range(1, 255)),
         vol.Optional("speed"): vol.Any(None, vol.All(int, vol.Range(0, 100))),
@@ -367,6 +367,11 @@ async def ws_native(hass, connection, msg):
         await engine.play({"type": "music", "mode": msg.get("mode", 1), "sensitivity": msg.get("sensitivity", 60)}, origin="page")
     elif cmd == "identify":
         await engine.identify()
+    elif cmd == "color":
+        v = str(value or "#ffffff").lstrip("#")
+        if len(v) != 6:
+            raise ValueError("A colour is #rrggbb")
+        await engine.fill((int(v[0:2], 16), int(v[2:4], 16), int(v[4:6], 16)), origin="page")
     return {"ok": True}
 
 
