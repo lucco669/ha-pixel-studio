@@ -1,6 +1,6 @@
 .panel: &panel
   name: Panel
-  description: The panel (any of its entities, or its Bluetooth address). Leave empty for the first panel.
+  description: The device (any of its entities, or its Bluetooth address). Leave empty for the first one.
   example: light.pixel_panel_5bf2
   selector:
     entity:
@@ -618,6 +618,74 @@ stop:
   description: Stop what is playing (the panel keeps the last picture).
   fields:
     panel: *panel
+
+identify:
+  name: Identify
+  description: Blink the device so you can tell which one it is, then show its picture again.
+  fields:
+    panel: *panel
+
+show_scene:
+  name: Show a built-in scene
+  description: Run one of the device's own animations (devices that have them, such as Hello Fairy curtains).
+  fields:
+    panel: *panel
+    scene:
+      name: Scene
+      required: true
+      example: 18
+      selector:
+        number:
+          min: 1
+          max: 106
+          mode: box
+    speed:
+      name: Speed
+      selector:
+        number:
+          min: 0
+          max: 100
+    duration: *duration
+
+music_mode:
+  name: Music mode
+  description: React to sound with the device's own microphone (devices that have one).
+  fields:
+    panel: *panel
+    mode:
+      name: Mode
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 4
+    sensitivity:
+      name: Sensitivity
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 100
+    hue:
+      name: Hue
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 360
+    saturation:
+      name: Saturation
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+    auto:
+      name: Automatic colours
+      default: true
+      selector:
+        boolean:
+    duration: *duration
 
 resume_schedule:
   name: Resume schedule

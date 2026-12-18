@@ -51,10 +51,10 @@ _LOGGER = logging.getLogger(__name__)
 
 ACTION_TYPES = (
     "picture", "animation", "text", "clock", "home", "ai", "live", "effect", "gallery", "nowplaying",
-    "camera", "image", "slot", "native_clock", "scoreboard", "item", "playlist", "off",
+    "camera", "image", "slot", "native_clock", "scoreboard", "scene", "music", "item", "playlist", "off",
 )
-# Run by the engine as panel commands, not as frame sources.
-ENGINE_TYPES = ("slot", "native_clock", "scoreboard", "playlist", "off")
+# Run by the engine as device commands, not as frame sources.
+ENGINE_TYPES = ("slot", "native_clock", "scoreboard", "scene", "music", "playlist", "off")
 BAKEABLE = ("animation", "gallery", "effect", "text")
 MAX_ANIMATION_FRAMES = 300
 MAX_SIDE = 512
@@ -198,6 +198,16 @@ def validate_action(hass: HomeAssistant | None, action: Any) -> dict[str, Any]:
         for key in ("p1", "p2"):
             if not 0 <= int(action.get(key, 0)) <= 99:
                 raise ValueError("scores are 0-99")
+    elif t == "scene":
+        if not 1 <= int(action.get("scene", 0)) <= 255:
+            raise ValueError("scene must be a number from 1")
+        if action.get("speed") is not None and not 0 <= int(action["speed"]) <= 100:
+            raise ValueError("scene speed is 0-100")
+    elif t == "music":
+        if not 1 <= int(action.get("mode", 1)) <= 4:
+            raise ValueError("music mode is 1-4")
+        if not 1 <= int(action.get("sensitivity", 60)) <= 100:
+            raise ValueError("sensitivity is 1-100")
     elif t in ("item", "playlist") and hass is not None:
         lib = library(hass)
         if t == "item":
@@ -631,6 +641,7 @@ def thumbnail_frame(hass: HomeAssistant | None, action: dict[str, Any], w: int, 
         labels = {
             "live": "{ }", "camera": "CAM", "image": "IMG", "slot": f"GIF {action.get('slot', '')}",
             "native_clock": "CLOCK", "scoreboard": f"{action.get('p1', 0)}:{action.get('p2', 0)}",
+            "scene": f"S{action.get('scene', '')}", "music": "MIC",
             "playlist": "LIST", "off": "OFF",
         }
         if t in labels:

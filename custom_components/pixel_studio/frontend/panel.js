@@ -4,6 +4,7 @@ const load = (f) => import(new URL(`./${f}${V}`, import.meta.url).href);
 const ui = await load("ui.js");
 const { CREATE_TABS } = await load("tabs_create.js");
 const { MANAGE_TABS } = await load("tabs_manage.js");
+const { DevicesTab } = await load("tabs_devices.js");
 const { esc, LedGrid, STYLE, DURATIONS, animate, TYPE_LABELS } = ui;
 
 const ORIGIN = { page: "from Pixel Studio", manual: "by a service or automation", schedule: "by the schedule" };
@@ -98,8 +99,17 @@ class PixelStudioPanel extends HTMLElement {
     }
     ui.setColors(this.info.colors, this.info.palettes);
     if (!this.info.panels?.length) {
-      this.$("body").innerHTML = `<div class="layout"><div class="card stage"><div class="empty"><ha-icon icon="mdi:led-strip-variant-off"></ha-icon>
-        No panel yet. Add the <b>Pixel Studio</b> integration in Settings, Devices &amp; services.</div></div></div>`;
+      // No device yet: only the device finder.
+      const tab = new DevicesTab(this);
+      this.tabs = { devices: tab };
+      this.$("body").innerHTML = `<div class="layout"><div class="card work" style="grid-column:1 / -1">
+        <div class="empty" style="padding:8px 0 0"><ha-icon icon="mdi:led-strip-variant"></ha-icon>
+        No device yet. Switch yours on near a Bluetooth proxy: it shows up below, ready to add.</div>
+        <section class="pane" data-pane="devices"></section></div></div>`;
+      tab.pane = this.shadowRoot.querySelector('[data-pane="devices"]');
+      tab.pane.innerHTML = tab.html();
+      tab.mount();
+      tab.show();
       return;
     }
     this.catalogue = this._hass.callWS({ type: "pixel_studio/catalogue" }).then((cat) => {
@@ -169,14 +179,14 @@ class PixelStudioPanel extends HTMLElement {
   }
 
   _render() {
-    const all = [...CREATE_TABS, null, ...MANAGE_TABS];
+    const all = [...CREATE_TABS, null, ...MANAGE_TABS, DevicesTab];
     for (const T of all) if (T) this.tabs[T.id] = new T(this);
     const multi = this.info.panels.length > 1;
     const { w, h } = this.size;
     this.$("body").innerHTML = `
     <div class="layout">
       <div class="card stage">
-        ${multi ? `<select id="panelsel">${this.info.panels.map((c) => `<option value="${esc(c.address)}">${esc(c.name || c.address)}</option>`).join("")}</select>` : ""}
+        ${multi ? `<select id="panelsel">${this.info.panels.map((c) => `<option value="${esc(c.address)}">${esc(c.name || c.address)}${c.device?.family_name ? ` · ${esc(c.device.family_name)}` : ""}</option>`).join("")}</select>` : ""}
         <div class="screen">
           <canvas class="grid" id="stage"></canvas>
           <button class="pill live" id="pill"><span class="dot"></span><span id="pilltext">Live</span></button>
@@ -297,6 +307,20 @@ class PixelStudioPanel extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hide", p !== tab.pane));
     tab.show?.(payload);
     this.updateDock();
+  }
+
+  /** Switch to a device and show its own controls (from the Devices tab). */
+  openDevice(address) {
+    if (!this.info.panels.some((p) => p.address === address)) return;
+    const sel = this.$("panelsel");
+    if (sel) sel.value = address;
+    this._selectPanel(address);
+    this.openTab("device");
+  }
+  /** What the selected device can do by itself ("gif", "scenes", ...). */
+  get caps() {
+    const s = this.snapshot || this.info?.panels?.find((p) => p.address === this.target) || {};
+    return new Set(s.device?.caps || []);
   }
 
   // ---------------------------------------------------------------- the dock
@@ -435,7 +459,7 @@ class PixelStudioPanel extends HTMLElement {
   async previewAction(action, { label = "Preview", frames = 48 } = {}) {
     const serial = (this._pv = (this._pv || 0) + 1);
     try {
-      const res = await this.ws({ type: "pixel_studio/preview_action", action, frames }, { quiet: true });
+      const res = await this.ws({ type: "pixel_studio/preview_action", action, frames, panel: this.target }, { quiet: true });
       if (serial !== this._pv) return res;
       if (!res.frames?.length) {
         this.stopPreview();

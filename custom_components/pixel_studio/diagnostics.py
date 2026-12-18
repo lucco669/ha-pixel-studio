@@ -12,4 +12,4 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     engine = entry.runtime_data
     snapshot = engine.snapshot()
     snapshot.pop("frame", None)
-    return {"link": engine.link.diagnostics(), "engine": snapshot}
+    return {"link": engine.driver.diagnostics(), "family": engine.driver.FAMILY.id, "engine": snapshot}

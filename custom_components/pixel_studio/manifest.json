@@ -1,6 +1,6 @@
 {
   "domain": "pixel_studio",
-  "name": "Pixel Studio for iPixel LED panels",
+  "name": "Pixel Studio",
   "after_dependencies": [
     "recorder",
     "media_player",
@@ -13,6 +13,10 @@
     },
     {
       "service_uuid": "000000fa-0000-1000-8000-00805f9b34fb",
+      "connectable": true
+    },
+    {
+      "local_name": "Hello Fairy-*",
       "connectable": true
     }
   ],

@@ -1,5 +1,5 @@
-// Pixel Studio: Device tab. The panel's own features (brightness, power, orientation, clock,
-// scoreboard, stopwatch, stored GIF slots) and the Bluetooth link.
+// Pixel Studio: Device tab. The device's own features (brightness, power, and whatever it has:
+// orientation, clock, scoreboard, stopwatch, stored GIFs, built-in scenes, music mode) and its link.
 const V = new URL(import.meta.url).search;
 const ui = await import(new URL(`./ui.js${V}`, import.meta.url).href);
 const { Tab, thumb, esc, segHtml, wireControls, setSeg, rangeHtml, wireRange, setRange, dialog } = ui;
@@ -26,9 +26,20 @@ export class DeviceTab extends Tab {
     this.slots = null; // what the backend knows about stored GIFs, if it can tell
     this.clock = { style: 0, show_date: true, format_24: true };
     this.score = { p1: 0, p2: 0 };
+    this.scene = 1;
+    this.sceneSpeed = 50;
+    this.music = { mode: 1, sensitivity: 60 };
     app.on((what) => {
       if (!this._mounted) return;
-      if (what === "snapshot") this._status();
+      if (what === "snapshot") {
+        // Another kind of device: rebuild the controls it has.
+        const key = [...this.app.caps].sort().join(",");
+        if (this._capsKey !== undefined && key !== this._capsKey) {
+          this.pane.innerHTML = this.html();
+          this.mount();
+        }
+        this._status();
+      }
       if (what === "slots") this._loadSlots();
     });
   }
@@ -37,13 +48,45 @@ export class DeviceTab extends Tab {
     if (Array.isArray(n)) return n.map((x, i) => (typeof x === "object" ? [Number(x.id ?? i), x.name || `Style ${i + 1}`] : [i, String(x)]));
     return Array.from({ length: Number(n) || 9 }, (_, i) => [i, `Style ${i + 1}`]);
   }
+  get dev() {
+    return (this.app.snapshot || this.app.info.panels.find((p) => p.address === this.app.target) || {}).device || {};
+  }
   html() {
     const admin = this.app.isAdmin;
-    const max = Number(this.app.info.max_slot) || 30;
-    return `<h3>Panel</h3>
+    const caps = this.app.caps;
+    this._capsKey = [...caps].sort().join(",");
+    const dev = this.dev;
+    const max = Number(dev.max_slot || this.app.info.max_slot) || 30;
+    const head = `<h3>${esc(dev.family_name || "Device")}</h3>
+      ${dev.frame_seconds >= 0.8 ? `<p class="hint" style="margin-top:0">A full picture takes about ${Math.round(dev.frame_seconds * 10) / 10} s on this device; animations where few pixels change run faster.</p>` : ""}
       <div class="field"><label>Power</label><label class="switch"><input type="checkbox" id="dv_power"><span></span></label></div>
       <div class="field"><label>Brightness</label>${rangeHtml("dv_bri", { min: 1, max: 100, value: this.app.snapshot?.brightness ?? 50, unit: "%" })}</div>
-      <div class="field"><label>Orientation</label>${segHtml("dv_rot", [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]], this._orientation())}</div>
+      ${caps.has("orientation") ? `<div class="field"><label>Orientation</label>${segHtml("dv_rot", [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]], this._orientation())}</div>` : ""}
+      <div class="row"><button class="sec" id="dv_blink"><ha-icon icon="mdi:flash-outline"></ha-icon>Blink to find it</button></div>`;
+    const names = dev.scene_names || {};
+    const scenes = caps.has("scenes")
+      ? `<h3>Built-in scenes</h3>
+      <p class="hint" style="margin-top:0">The device animates these by itself: smooth, and no Bluetooth traffic once started.</p>
+      <div class="filters" id="dv_scenes">${Array.from({ length: Number(dev.scenes) || 0 }, (_, i) => i + 1)
+        .map((n) => `<button class="fchip ${n === this.scene ? "on" : ""}" data-scene="${n}" title="${esc(names[n] || `Scene ${n}`)}">${names[n] ? esc(`${n} ${names[n]}`) : n}</button>`)
+        .join("")}</div>
+      <div class="field"><label>Speed</label>${rangeHtml("dv_sspeed", { min: 0, max: 100, value: this.sceneSpeed })}</div>
+      <div class="row"><button class="act" id="dv_scenego"><ha-icon icon="mdi:play"></ha-icon>Show scene</button></div>`
+      : "";
+    const music = caps.has("music")
+      ? `<h3>Music mode</h3>
+      <p class="hint" style="margin-top:0">Reacts to sound with the device's own microphone.</p>
+      <div class="field"><label>Mode</label>${segHtml("dv_mmode", [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], String(this.music.mode))}</div>
+      <div class="field"><label>Sensitivity</label>${rangeHtml("dv_msens", { min: 1, max: 100, value: this.music.sensitivity })}</div>
+      <div class="row"><button class="act" id="dv_musicgo"><ha-icon icon="mdi:music"></ha-icon>Start music mode</button></div>`
+      : "";
+    if (!caps.has("native_clock")) {
+      return `${head}${scenes}${music}
+      <h3>Bluetooth link</h3>
+      <div class="statgrid" id="dv_link"></div>
+      <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
+    }
+    return `${head}${scenes}${music}
 
       <h3>Panel clock</h3>
       <p class="hint" style="margin-top:0">The panel's own clock. It keeps time by itself, so it needs no Bluetooth traffic once shown.</p>
@@ -78,11 +121,34 @@ export class DeviceTab extends Tab {
       <div class="errbar hide" id="dv_err" style="margin-top:8px"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span></span></div>`;
   }
   mount() {
+    this.$("#dv_blink").addEventListener("click", () => this.app.native({ command: "identify" }, "Blinked"));
+    this.$$("#dv_scenes [data-scene]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this.scene = Number(b.dataset.scene);
+        this.$$("#dv_scenes .fchip").forEach((x) => x.classList.toggle("on", x === b));
+      }),
+    );
+    if (this.$("#dv_sspeed")) wireRange(this.pane, "dv_sspeed", (v) => (this.sceneSpeed = Number(v)));
+    this.$("#dv_scenego")?.addEventListener("click", () => {
+      this.app.stopPreview();
+      this.app.native({ command: "scene", scene: this.scene, speed: this.sceneSpeed }, `Scene ${this.scene}`);
+    });
+    if (this.$("#dv_msens")) wireRange(this.pane, "dv_msens", (v) => (this.music.sensitivity = Number(v)));
+    this.$("#dv_musicgo")?.addEventListener("click", () => {
+      this.app.stopPreview();
+      this.app.native({ command: "music", mode: this.music.mode, sensitivity: this.music.sensitivity }, "Music mode on");
+    });
+    this._mountPanel();
+    this._status();
+  }
+  _mountPanel() {
     this.$("#dv_power").addEventListener("change", (ev) => this.app.native({ command: "power", value: ev.target.checked }, ev.target.checked ? "Panel on" : "Panel off"));
     wireRange(this.pane, "dv_bri", (v, final) => final && this.app.native({ command: "brightness", value: v }), "%");
     wireControls(this.pane, (name, v) => {
       if (name === "dv_rot") this.app.native({ command: "orientation", value: Number(v) }, `Turned to ${v}°`);
+      if (name === "dv_mmode") this.music.mode = Number(v);
     });
+    if (!this.$("#dv_clock")) return;
     this.$("#dv_clock").addEventListener("click", (ev) => {
       const b = ev.target.closest("[data-cs]");
       if (!b) return;
@@ -116,7 +182,6 @@ export class DeviceTab extends Tab {
     this.$("#dv_slotdel")?.addEventListener("click", () => this._slotOp("delete"));
     this._slotGrid();
     this._loadSlots();
-    this._status();
   }
   show() {
     this.app.stopPreview();
@@ -135,6 +200,7 @@ export class DeviceTab extends Tab {
     this._scoreT = setTimeout(() => this.app.native({ command: "scoreboard", p1: this.score.p1, p2: this.score.p2 }), 250);
   }
   async _loadSlots() {
+    if (!this.$("#dv_slots")) return;
     // Optional: a backend that remembers its uploads can list them (pixel_studio/slots).
     try {
       const r = await this.app.ws({ type: "pixel_studio/slots", panel: this.app.target }, { quiet: true });
@@ -192,7 +258,7 @@ export class DeviceTab extends Tab {
     pw.checked = link.power !== false;
     pw.disabled = !link.available && link.available !== undefined;
     if (this.app.shadowRoot.activeElement !== this.$("#dv_bri") && snap.brightness !== undefined && snap.brightness !== null) setRange(this.pane, "dv_bri", snap.brightness, "%");
-    setSeg(this.pane, "dv_rot", this._orientation());
+    if (this.$("#dv_rot")) setSeg(this.pane, "dv_rot", this._orientation());
     const cells = [
       [link.connected ? "connected" : link.available === false ? "out of reach" : "not connected", "link"],
       [link.source || "-", "via"],

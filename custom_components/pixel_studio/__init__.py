@@ -1,4 +1,4 @@
-"""Pixel Studio: a Home Assistant integration for iPixel Color Bluetooth LED pixel panels."""
+"""Pixel Studio: one studio for Bluetooth LED gadgets (pixel panels, curtains and more)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
-from .ble import PanelLink
 from .canvas import RAINBOW, frame_to_b64, parse_color
 from .const import (
     CONF_ADDRESS,
+    CONF_DRIVER,
     CONF_HEIGHT,
     CONF_WIDTH,
     DOMAIN,
@@ -31,6 +31,7 @@ from .const import (
     PANEL_URL,
     STATIC_URL,
 )
+from .drivers import create as create_driver
 from .fetch import fetch_image
 from .font import FONTS
 from .home import HOME_SCHEMA, action_from_service as home_action_from_service
@@ -218,6 +219,18 @@ SCHEMAS: dict[str, vol.Schema] = {
          vol.Optional("orientation"): vol.In(list(ORIENTATIONS))}
     ),
     "stop": vol.Schema({PANEL: cv.string}),
+    "identify": vol.Schema({PANEL: cv.string}),
+    "show_scene": vol.Schema(
+        {PANEL: cv.string, vol.Required("scene"): vol.All(vol.Coerce(int), vol.Range(1, 255)),
+         vol.Optional("speed"): vol.All(vol.Coerce(int), vol.Range(0, 100)), DURATION: DURATION_V}
+    ),
+    "music_mode": vol.Schema(
+        {PANEL: cv.string, vol.Optional("mode", default=1): vol.All(vol.Coerce(int), vol.Range(1, 4)),
+         vol.Optional("sensitivity", default=60): vol.All(vol.Coerce(int), vol.Range(1, 100)),
+         vol.Optional("hue", default=0): vol.All(vol.Coerce(int), vol.Range(0, 360)),
+         vol.Optional("saturation", default=100): vol.All(vol.Coerce(int), vol.Range(0, 100)),
+         vol.Optional("auto", default=True): cv.boolean, DURATION: DURATION_V}
+    ),
     "resume_schedule": vol.Schema({}),
     "speed_test": vol.Schema({PANEL: cv.string, vol.Optional("frames", default=20): vol.All(vol.Coerce(int), vol.Range(3, 100))}),
 }
@@ -363,6 +376,15 @@ async def _register_services(hass: HomeAssistant) -> None:
     async def stop(call: ServiceCall) -> None:
         await engine_for(call).stop()
 
+    async def show_scene(call: ServiceCall) -> None:
+        await play(call, {"type": "scene", **_keep(call.data, "scene", "speed")})
+
+    async def music_mode(call: ServiceCall) -> None:
+        await play(call, {"type": "music", **_keep(call.data, "mode", "sensitivity", "hue", "saturation", "auto")})
+
+    async def identify(call: ServiceCall) -> None:
+        await engine_for(call).identify()
+
     async def resume_schedule(call: ServiceCall) -> None:
         await hass.data[DOMAIN]["scheduler"].resume()
 
@@ -379,6 +401,7 @@ async def _register_services(hass: HomeAssistant) -> None:
         "play": play_item, "play_action": play_action, "store_gif": store_gif, "show_slot": show_slot,
         "delete_slot": delete_slot, "panel_clock": panel_clock, "scoreboard": scoreboard, "stopwatch": stopwatch,
         "settings": settings, "stop": stop, "resume_schedule": resume_schedule, "speed_test": speed_test,
+        "show_scene": show_scene, "music_mode": music_mode, "identify": identify,
     }
     responses = {"speed_test": SupportsResponse.ONLY, "store_gif": SupportsResponse.OPTIONAL}
     for name, handler in handlers.items():
@@ -434,13 +457,30 @@ def _frontend_hash() -> str:
     return f"{VERSION}-{digest.hexdigest()[:10]}"
 
 
+def other_owner(hass: HomeAssistant, address: str, family: str) -> str | None:
+    """Another integration that already drives this device (two can't share a Bluetooth link)."""
+    for domain in OWNERS.get(family, ()):
+        for other in hass.config_entries.async_entries(domain):
+            if other.disabled_by is None and str(other.data.get(CONF_ADDRESS) or other.unique_id or "").upper() == address:
+                return domain
+    return None
+
+
+# Integrations that may hold the same devices.
+OWNERS = {"hello_fairy": ("curtain_studio", "hello_fairy_ble")}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     address = entry.data[CONF_ADDRESS].upper()
-    size = None
-    if entry.data.get(CONF_WIDTH) and entry.data.get(CONF_HEIGHT):
-        size = (int(entry.data[CONF_WIDTH]), int(entry.data[CONF_HEIGHT]))
-    link = PanelLink(hass, address, entry.title)
-    engine = PanelEngine(hass, link, entry.title, size)
+    family = entry.data.get(CONF_DRIVER) or "ipixel"
+    owner = other_owner(hass, address, family)
+    if owner:
+        raise ConfigEntryError(
+            f"{address} is already driven by the {owner} integration. Disable that entry first: "
+            "a Bluetooth device takes one connection at a time."
+        )
+    driver = create_driver(hass, family, address, entry.title, dict(entry.data))
+    engine = PanelEngine(hass, driver, entry.title)
     engines(hass)[address] = engine
     entry.runtime_data = engine
 
@@ -450,11 +490,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_WIDTH: w, CONF_HEIGHT: h})
         registry = dr.async_get(hass)
         device = registry.async_get_device(identifiers={(DOMAIN, address)})
-        if device and link.info:
-            registry.async_update_device(device.id, model=f"iPixel {w}x{h}", hw_version=f"type {link.info.device_type}")
+        if device:
+            registry.async_update_device(device.id, model=driver.model, hw_version=getattr(driver, "hw_version", None))
 
     engine.on_size = _size_learned
-    link.start()
+    driver.start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -464,6 +504,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await engine.stop()
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
-        await engine.link.stop()
+        await engine.driver.stop()
         engines(hass).pop(engine.address, None)
     return ok

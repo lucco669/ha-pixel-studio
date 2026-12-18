@@ -1,4 +1,4 @@
-"""Bluetooth link to one pixel panel, through Home Assistant's Bluetooth stack.
+"""Bluetooth link to one iPixel Color panel, through Home Assistant's Bluetooth stack.
 
 Works with local adapters and ESPHome Bluetooth proxies. One lock serialises
 everything; an upload holds it for all of its windows.
@@ -19,7 +19,8 @@ from homeassistant.components import bluetooth
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
-from . import protocol as proto
+from . import ipixel_proto as proto
+from .base import DriverError, link_source
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ PIPELINE_DEPTH = 2
 STALE_S = 1.5  # a confirmation later than this belongs to an upload that was cut off
 
 
-class PanelLinkError(Exception):
+class PanelLinkError(DriverError):
     """The panel could not be reached or did not confirm a command."""
 
 
@@ -171,7 +172,7 @@ class PanelLink:
             self._client = client
             self.connects += 1
             self._clock_at = None
-            self.source = _source(client)
+            self.source = link_source(client)
             self.mtu = await _mtu(client)
             self.last_error = None
             _LOGGER.debug("Connected to %s via %s, MTU %s", self.address, self.source, self.mtu)
@@ -402,11 +403,6 @@ class PanelLink:
         }
 
 
-def _source(client: Any) -> str | None:
-    scanner = getattr(client, "_connected_scanner", None) or getattr(
-        getattr(client, "_backend", None), "_connected_scanner", None
-    )
-    return getattr(scanner, "source", None) or getattr(scanner, "name", None)
 
 
 async def _mtu(client: Any) -> int | None:

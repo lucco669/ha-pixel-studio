@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 
-from .ble import PanelLinkError
+from .drivers import DRIVERS, DriverError, create as create_driver
 from .canvas import NAMED, PALETTES, frame_from_b64, frame_to_b64, to_hex
 from .const import DOMAIN, MAX_SLOT, NATIVE_CLOCK_STYLES, ORIENTATIONS
 from .effects import CATEGORIES as EFFECT_CATEGORIES, effect_list, make_effect, preview_frames
@@ -37,7 +37,7 @@ def _guard(func):
     async def wrapper(hass: HomeAssistant, connection, msg) -> None:
         try:
             result = await func(hass, connection, msg)
-        except (ValueError, ServiceValidationError, KeyError, PanelLinkError, HomeAssistantError) as err:
+        except (ValueError, ServiceValidationError, KeyError, DriverError, HomeAssistantError) as err:
             connection.send_error(msg["id"], "invalid", str(err).strip("'\""))
             return
         connection.send_result(msg["id"], result)
@@ -319,7 +319,13 @@ async def ws_slot(hass, connection, msg):
     {
         vol.Required("type"): "pixel_studio/native",
         PANEL: ANY_PANEL,
-        vol.Required("command"): vol.In(["brightness", "power", "orientation", "clock", "scoreboard", "timer"]),
+        vol.Required("command"): vol.In(
+            ["brightness", "power", "orientation", "clock", "scoreboard", "timer", "scene", "music", "identify"]
+        ),
+        vol.Optional("scene"): vol.All(int, vol.Range(1, 255)),
+        vol.Optional("speed"): vol.Any(None, vol.All(int, vol.Range(0, 100))),
+        vol.Optional("mode"): vol.All(int, vol.Range(1, 4)),
+        vol.Optional("sensitivity"): vol.All(int, vol.Range(1, 100)),
         vol.Optional("value"): vol.Any(int, float, str, bool),
         vol.Optional("style"): vol.All(int, vol.Range(0, NATIVE_CLOCK_STYLES - 1)),
         vol.Optional("show_date"): bool,
@@ -355,6 +361,12 @@ async def ws_native(hass, connection, msg):
         await engine.play({"type": "scoreboard", "p1": msg.get("p1", 0), "p2": msg.get("p2", 0)}, origin="page")
     elif cmd == "timer":
         await engine.timer(msg.get("action") or str(value or "start"))
+    elif cmd == "scene":
+        await engine.play({"type": "scene", "scene": msg.get("scene", 1), "speed": msg.get("speed")}, origin="page")
+    elif cmd == "music":
+        await engine.play({"type": "music", "mode": msg.get("mode", 1), "sensitivity": msg.get("sensitivity", 60)}, origin="page")
+    elif cmd == "identify":
+        await engine.identify()
     return {"ok": True}
 
 
@@ -552,10 +564,78 @@ async def ws_schedule_preview(hass, connection, msg):
     return {"rules": out, "now_hours": (now - week_start).total_seconds() / 3600}
 
 
+# ------------------------------------------------------------------ devices
+@websocket_api.websocket_command({vol.Required("type"): "pixel_studio/devices", vol.Optional("everything", default=False): bool})
+@callback
+def ws_devices(hass: HomeAssistant, connection, msg) -> None:
+    from .detect import scan  # noqa: PLC0415
+
+    connection.send_result(msg["id"], scan(hass, everything=msg["everything"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "pixel_studio/devices/add",
+        vol.Required("address"): vol.All(str, vol.Match(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")),
+        vol.Required("driver"): vol.In(list(DRIVERS)),
+        vol.Optional("name"): vol.Any(None, vol.All(str, vol.Length(max=40))),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_devices_add(hass, connection, msg):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+        data={"address": msg["address"].upper(), "driver": msg["driver"], "name": msg.get("name")},
+    )
+    if result.get("type") == "create_entry":
+        return {"ok": True, "title": result.get("title")}
+    reason = result.get("reason") or result.get("type")
+    placeholders = result.get("description_placeholders") or {}
+    texts = {
+        "already_configured": "This device is already set up.",
+        "in_use": f"The {placeholders.get('owner', 'other')} integration already drives this device. Disable that entry first.",
+    }
+    raise ValueError(texts.get(reason, f"Could not add it ({reason})"))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "pixel_studio/devices/identify",
+        vol.Required("address"): vol.All(str, vol.Match(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")),
+        vol.Optional("driver"): vol.In(list(DRIVERS)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_devices_identify(hass, connection, msg):
+    from . import other_owner  # noqa: PLC0415
+
+    address = msg["address"].upper()
+    if address in _engines(hass):
+        await _engines(hass)[address].identify()
+        return {"ok": True}
+    if not msg.get("driver"):
+        raise ValueError("Pixel Studio has no driver for this device")
+    owner = other_owner(hass, address, msg["driver"])
+    if owner:
+        raise ValueError(f"The {owner} integration holds this device; it cannot blink from here")
+    driver = create_driver(hass, msg["driver"], address, address)
+    try:
+        await driver.identify()
+    finally:
+        await driver.stop()
+    return {"ok": True}
+
+
 WS_COMMANDS = (
     ws_info, ws_subscribe, ws_catalogue, ws_effect_preview, ws_thumbnail, ws_preview_action, ws_play_action,
     ws_stop, ws_convert, ws_fetch_image, ws_play, ws_upload_gif, ws_slot, ws_slots, ws_native, ws_speed_test,
     ws_library, ws_library_subscribe, ws_library_get, ws_library_save, ws_library_update, ws_library_delete,
     ws_library_export, ws_library_import, ws_playlist_save, ws_playlist_delete,
     ws_schedule_subscribe, ws_schedule_save, ws_schedule_resume, ws_schedule_preview,
+    ws_devices, ws_devices_add, ws_devices_identify,
 )

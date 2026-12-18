@@ -1,11 +1,9 @@
-"""Per-panel playback engine: one job at a time, frames streamed over Bluetooth
-or baked into a GIF that the panel loops by itself."""
+"""Per-device playback engine: one job at a time. Frames go to the device's driver,
+streamed one by one or (where the device can) baked into a GIF it loops by itself."""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import logging
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -15,10 +13,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
-from . import protocol as proto
-from .ble import PanelLink, PanelLinkError
-from .canvas import Canvas, encode_gif, encode_png, fit_frame, frame_to_b64
-from .const import DEFAULT_SIZE, DOMAIN, SIGNAL_STATUS
+from .canvas import Canvas, fit_frame, frame_to_b64
+from .const import DOMAIN, SIGNAL_STATUS
+from .drivers import Driver, DriverError
+from .drivers.base import CAP_GIF, CAP_SLOTS, CAP_SOLID, NATIVE_ACTIONS
 from .show import Show
 from .sources import (
     BAKEABLE,
@@ -35,19 +33,17 @@ _LOGGER = logging.getLogger(__name__)
 UPLOAD_ATTEMPTS = 3
 # The page mirror gets at most this many snapshots per second.
 SNAPSHOT_FPS = 4.0
-GIF_CACHE = 8
 
 
 class PanelEngine:
-    """Drives one panel. Jobs are cooperative: stop waits for the frame in flight."""
+    """Drives one device. Jobs are cooperative: stop waits for the frame in flight."""
 
-    def __init__(self, hass: HomeAssistant, link: PanelLink, name: str, size: tuple[int, int] | None = None) -> None:
+    def __init__(self, hass: HomeAssistant, driver: Driver, name: str) -> None:
         self.hass = hass
-        self.link = link
-        self.address = link.address
+        self.driver = driver
+        self.address = driver.address
         self.name = name
-        self.width, self.height = size or DEFAULT_SIZE
-        self.brightness = 80
+        self.width, self.height = driver.width, driver.height
         self.orientation = 0
         self.last_frame: bytes = bytes(self.width * self.height * 3)
         self._task: asyncio.Task | None = None
@@ -72,17 +68,26 @@ class PanelEngine:
         self.job_serial = 0
         # What the panel shows when no job runs: "picture", "gif", "native", "off" or None (unknown).
         self.showing: str | None = None
-        self._gifs: dict[str, bytes] = {}
         self.on_size: Callable[[int, int], None] | None = None
-        link.add_listener(self._link_changed)
+        driver.add_listener(self._link_changed)
+
+    @property
+    def brightness(self) -> int:
+        return self.driver.brightness
+
+    @brightness.setter
+    def brightness(self, value: int) -> None:
+        self.driver.brightness = max(1, min(100, int(value)))
+
+    def has(self, cap: str) -> bool:
+        return self.driver.has(cap)
 
     # ------------------------------------------------------------------ status
     @callback
     def _link_changed(self) -> None:
-        info = self.link.info
-        if info is not None and (info.width, info.height) != (self.width, self.height):
-            _LOGGER.info("Panel %s is %dx%d", self.address, info.width, info.height)
-            self.width, self.height = info.width, info.height
+        d = self.driver
+        if (d.width, d.height) != (self.width, self.height):
+            self.width, self.height = d.width, d.height
             self.last_frame = bytes(self.width * self.height * 3)
             if self.on_size:
                 self.on_size(self.width, self.height)
@@ -128,16 +133,8 @@ class PanelEngine:
             "showing": self.showing,
             "status": dict(self.status),
             "frame": frame_to_b64(self.last_frame),
-            "link": {
-                "available": self.link.available,
-                "connected": self.link.connected,
-                "power": self.link.power,
-                "error": self.link.last_error,
-                "source": self.link.source,
-                "rssi": self.link.rssi,
-                "mtu": self.link.mtu,
-                "uploads": self.link.uploads,
-            },
+            "link": self.driver.facts(),
+            "device": device_facts(self.driver),
         }
 
     @property
@@ -154,13 +151,12 @@ class PanelEngine:
             raise ValueError("frame size does not match the panel")
         if not force and frame == self.last_frame and self.showing == "picture":
             return
-        png = encode_png(frame, self.width, self.height)
         t0 = monotonic()
         for attempt in range(1, UPLOAD_ATTEMPTS + 1):
             try:
-                await self.link.send_picture(png, pipelined=live and attempt == 1)
+                await self.driver.show(frame, live=live and attempt == 1)
                 break
-            except PanelLinkError as err:
+            except DriverError as err:
                 if attempt == UPLOAD_ATTEMPTS or self._stop.is_set():
                     raise
                 _LOGGER.debug("Upload to %s failed (%s), retrying", self.address, err)
@@ -176,8 +172,6 @@ class PanelEngine:
         avg = seconds if avg is None else avg * 0.8 + seconds * 0.2
         self.last_frame = frame
         self.showing = "picture"
-        if self.link.power is False:
-            self.link.power = True
         self._changed(
             frames_sent=self.status["frames_sent"] + 1,
             last_upload_s=round(seconds, 3),
@@ -187,22 +181,14 @@ class PanelEngine:
         )
 
     async def send_gif(self, frames: list[bytes], durations: list[int], *, slot: int = 0) -> dict[str, Any]:
-        """Upload frames as a GIF the panel loops itself (slot 0 = play now, 1..N = store too)."""
-        key = hashlib.sha1(b"".join(frames) + json.dumps(durations).encode()).hexdigest()
-        gif = self._gifs.get(key)
-        if gif is None:
-            gif = await self.hass.async_add_executor_job(encode_gif, frames, durations, self.width, self.height)
-            self._gifs[key] = gif
-            while len(self._gifs) > GIF_CACHE:
-                self._gifs.pop(next(iter(self._gifs)))
-        t0 = monotonic()
+        """Upload frames as a GIF the device loops itself (slot 0 = play now, 1..N = store too)."""
+        self.driver.require(CAP_GIF, "play GIFs by itself")
         self._changed(item=self.status.get("item"), last_upload_s=None)
-        await self.link.send_gif(gif, slot)
-        seconds = round(monotonic() - t0, 2)
+        result = await self.driver.send_gif(frames, durations, slot)
         self.last_frame = frames[0]
         self.showing = "gif"
-        self._changed(last_upload_s=seconds, error=None)
-        return {"bytes": len(gif), "seconds": seconds, "frames": len(frames)}
+        self._changed(last_upload_s=result.get("seconds"), error=None)
+        return result
 
     # -------------------------------------------------------------------- jobs
     async def stop(self) -> None:
@@ -295,10 +281,10 @@ class PanelEngine:
         """One action inside a job (also a playlist step). False when stopped."""
         action = resolve_item(self.hass, action)
         t = action["type"]
-        if t in ("slot", "native_clock", "scoreboard"):
+        if t in NATIVE_ACTIONS:
             await self._native(action)
             return await self.wait(None if deadline is None else deadline - monotonic())
-        if t in BAKEABLE and action.get("playback") == "native":
+        if t in BAKEABLE and action.get("playback") == "native" and self.has(CAP_GIF):
             self._changed(job=f"{_job_name(action)} (uploading)")
             frames, durations = await self.hass.async_add_executor_job(
                 bake_action, self.hass, action, self.width, self.height
@@ -313,21 +299,9 @@ class PanelEngine:
 
     async def _native(self, action: dict[str, Any]) -> None:
         t = action["type"]
-        if t == "slot":
-            await self.link.command(proto.show_slot(int(action["slot"])))
-        elif t == "native_clock":
-            await self.link.command(
-                proto.clock_mode(
-                    int(action.get("style", 0)),
-                    show_date=bool(action.get("show_date", True)),
-                    format_24=bool(action.get("format_24", True)),
-                    now=dt_util.now(),
-                )
-            )
-        elif t == "scoreboard":
-            await self.link.command(proto.scoreboard(int(action.get("p1", 0)), int(action.get("p2", 0))))
+        self.driver.require(NATIVE_ACTIONS[t], f"show its own {t.replace('_', ' ')}")
+        await self.driver.native(action)
         self.showing = "native"
-        self.link.power = True
 
     # ------------------------------------------------------------ job builders
     async def play(
@@ -394,7 +368,7 @@ class PanelEngine:
                     seconds = max(3.0, float(step.get("seconds", 30)))
                     try:
                         ok = await self.run_action(action, monotonic() + seconds, repeat=True)
-                    except (ValueError, PanelLinkError) as err:
+                    except (ValueError, DriverError) as err:
                         _LOGGER.warning("Playlist %s: %s failed: %s", playlist["name"], item["name"], err)
                         self._changed(error=f"{item['name']}: {err}")
                         ok = await self.wait(2)
@@ -408,6 +382,7 @@ class PanelEngine:
     async def store_gif(self, action: dict[str, Any], slot: int, name: str | None = None) -> dict[str, Any]:
         """Bake an action and store it in one of the panel's GIF slots (and show it)."""
         action = resolve_item(self.hass, action)
+        self.driver.require(CAP_SLOTS, "store GIFs")
         if action["type"] not in BAKEABLE and action["type"] != "picture":
             raise ValueError(f"{action['type']} cannot be stored on the panel")
         await self.stop()
@@ -444,46 +419,51 @@ class PanelEngine:
         return result
 
     async def delete_slot(self, slot: int) -> None:
-        await self.link.command(proto.delete_slot(slot))
+        await self.driver.delete_slot(slot)
         await self.hass.data[DOMAIN]["library"].remember_slot(self.address, slot, None)
 
     async def turn_off(self, *, origin: str = "manual") -> int:
         await self.stop()
         self.job_serial += 1
-        await self.link.set_power(False)
+        await self.driver.set_power(False)
         self.showing = "off"
         self._changed(state="idle", job=None, origin=origin, item="off", error=None)
         return self.job_serial
 
     async def turn_on(self) -> None:
-        await self.link.set_power(True)
+        await self.driver.set_power(True)
         if self.showing == "off":
             self.showing = None
         self._changed()
 
     async def set_brightness(self, brightness: int) -> None:
-        """The panel dims by itself: no re-upload needed."""
-        self.brightness = max(1, min(100, int(brightness)))
-        await self.link.command(proto.brightness(self.brightness))
+        """Panels dim by themselves; other devices get the picture again (the driver knows)."""
+        await self.driver.set_brightness(brightness)
         self._changed()
 
     async def set_orientation(self, value: int) -> None:
+        await self.driver.set_orientation(int(value) & 3)
         self.orientation = int(value) & 3
-        await self.link.command(proto.orientation(self.orientation))
         self._changed()
 
     async def timer(self, action: str) -> None:
+        self.driver.require("timer", "run a stopwatch")
         await self.stop()
-        await self.link.command(proto.timer(action))
+        await self.driver.timer(action)
         self.showing = "native"
         self._changed(item=f"stopwatch {action}")
 
     async def fill(self, rgb: tuple[int, int, int], *, origin: str = "manual") -> int:
-        """The whole panel in one colour (the light entity's colour)."""
+        """The whole device in one colour (the light entity's colour)."""
         frame = Canvas(self.width, self.height, rgb).to_bytes()
         await self.stop()
         self.job_serial += 1
-        await self.send(frame, force=True)
+        if self.has(CAP_SOLID):
+            await self.driver.solid(rgb)
+            self.last_frame = frame
+            self.showing = "color"
+        else:
+            await self.send(frame, force=True)
         self._changed(state="idle", job=None, origin=origin, item="colour", error=None)
         return self.job_serial
 
@@ -529,9 +509,38 @@ class PanelEngine:
             "min_s": round(min(durations), 3),
             "max_s": round(max(durations), 3),
             "fps": round(1 / avg, 1) if avg else None,
-            "via": self.link.source,
-            "mtu": self.link.mtu,
+            "via": self.driver.facts().get("source"),
+            "mtu": self.driver.facts().get("mtu"),
         }
+
+    async def identify(self) -> None:
+        """Blink the device, then put back what it showed."""
+        await self.stop()
+        await self.driver.identify()
+        if self.showing == "picture":
+            await self.send(self.last_frame, force=True)
+
+
+def device_facts(driver: Driver) -> dict[str, Any]:
+    """What the page needs to know about the kind of device."""
+    fam = driver.FAMILY
+    out = {
+        "family": fam.id,
+        "family_name": fam.name,
+        "kind": fam.kind,
+        "app": fam.app,
+        "model": driver.model,
+        "caps": sorted(driver.CAPS),
+        "frame_seconds": driver.FRAME_SECONDS,
+    }
+    if hasattr(driver, "MAX_SLOT"):
+        out["max_slot"] = driver.MAX_SLOT
+    if hasattr(driver, "CLOCK_STYLES"):
+        out["clock_styles"] = driver.CLOCK_STYLES
+    if hasattr(driver, "SCENES"):
+        out["scenes"] = driver.SCENES
+        out["scene_names"] = {str(k): v for k, v in getattr(driver, "SCENE_NAMES", {}).items()}
+    return out
 
 
 def _test_effects() -> list[str]:
@@ -549,6 +558,10 @@ def _job_name(action: dict[str, Any]) -> str:
         return f"picture {action.get('id')}"
     if t == "slot":
         return f"slot {action.get('slot')}"
+    if t == "scene":
+        return f"scene {action.get('scene')}"
+    if t == "music":
+        return "music mode"
     if t == "nowplaying":
         return "now playing"
     if t == "native_clock":

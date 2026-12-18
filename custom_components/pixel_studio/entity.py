@@ -22,8 +22,8 @@ class EngineEntity(Entity):
             identifiers={(DOMAIN, engine.address)},
             connections={(CONNECTION_BLUETOOTH, engine.address)},
             name=engine.name,
-            manufacturer="iPixel",
-            model=f"iPixel {engine.width}x{engine.height}",
+            manufacturer=engine.driver.FAMILY.manufacturer,
+            model=engine.driver.model,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -33,4 +33,4 @@ class EngineEntity(Entity):
 
     @property
     def available(self) -> bool:
-        return self.engine.link.available or self.engine.link.connected
+        return self.engine.driver.available or self.engine.driver.connected

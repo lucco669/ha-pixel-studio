@@ -29,7 +29,7 @@ class StatusSensor(EngineEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         s = self.engine.status
-        link = self.engine.link
+        link = self.engine.driver.facts()
         return {
             "job": s["job"],
             "fps": s["fps"],
@@ -40,10 +40,11 @@ class StatusSensor(EngineEntity, SensorEntity):
             "origin": s.get("origin"),
             "item": s.get("item"),
             "size": f"{self.engine.width}x{self.engine.height}",
-            "connected": link.connected,
-            "via": link.source,
-            "rssi": link.rssi,
-            "mtu": link.mtu,
+            "device": self.engine.driver.FAMILY.name,
+            "connected": link.get("connected"),
+            "via": link.get("source"),
+            "rssi": link.get("rssi"),
+            "mtu": link.get("mtu"),
         }
 
 

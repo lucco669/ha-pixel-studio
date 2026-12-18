@@ -3,6 +3,7 @@
 DOMAIN = "pixel_studio"
 
 CONF_ADDRESS = "address"
+CONF_DRIVER = "driver"  # device family id (drivers.DRIVERS); missing = ipixel
 CONF_WIDTH = "width"
 CONF_HEIGHT = "height"
 

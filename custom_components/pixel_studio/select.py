@@ -23,8 +23,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         [
             OptionSelect(engine, "text_mode", TEXT_MODES, "auto", "mdi:format-text"),
             OptionSelect(engine, "text_color", TEXT_COLORS, "white", "mdi:palette"),
-            OrientationSelect(engine),
         ]
+        + ([OrientationSelect(engine)] if engine.has("orientation") else [])
     )
 
 

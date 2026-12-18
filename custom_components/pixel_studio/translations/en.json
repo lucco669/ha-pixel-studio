@@ -4,9 +4,9 @@
     "step": {
       "user": {
         "title": "Pixel Studio",
-        "description": "Pick a panel Home Assistant hears over Bluetooth, or enter its address by hand.",
+        "description": "Pick a device Home Assistant hears over Bluetooth, or enter its address by hand. The Pixel Studio page (Devices tab) shows every device each Bluetooth proxy hears.",
         "menu_options": {
-          "pick": "Pick a panel in range",
+          "pick": "Pick a device in range",
           "manual": "Enter the address by hand"
         }
       },
@@ -16,24 +16,26 @@
       },
       "pick": {
         "title": "Pixel Studio",
-        "description": "Only panels in range of a Bluetooth adapter or ESPHome Bluetooth proxy are listed.",
+        "description": "Only supported devices in range of a Bluetooth adapter or ESPHome Bluetooth proxy are listed.",
         "data": {
-          "address": "Panel"
+          "address": "Device"
         }
       },
       "manual": {
         "title": "Pixel Studio",
-        "description": "Enter the panel's Bluetooth address (the iPixel Color app shows it; the panel is named LED_BLE_...). It connects as soon as a Bluetooth adapter or ESPHome Bluetooth proxy hears it; its real size is read then.",
+        "description": "Pick the kind of device and enter its Bluetooth address (the phone app usually shows it). It connects as soon as a Bluetooth adapter or ESPHome Bluetooth proxy hears it. Size is only used for iPixel panels, until the panel reports its own.",
         "data": {
+          "driver": "Kind of device",
           "address": "Bluetooth address",
           "size": "Panel size"
         }
       }
     },
     "abort": {
-      "already_configured": "This panel is already set up.",
-      "already_in_progress": "This panel is already being set up.",
-      "not_supported": "This device is not an iPixel Color LED panel."
+      "already_configured": "This device is already set up.",
+      "already_in_progress": "This device is already being set up.",
+      "not_supported": "Pixel Studio has no driver for this device yet.",
+      "in_use": "This device is already driven by the {owner} integration. Disable that entry first: a Bluetooth device takes one connection at a time."
     },
     "error": {
       "bad_address": "Enter an address like 0B:15:33:66:5B:F2."

@@ -195,7 +195,7 @@ class EffectsTab extends Tab {
         <button class="iconbtn" id="ep_close" title="Close"><ha-icon icon="mdi:close"></ha-icon></button></h3>
       <div class="hint">${esc(e.description)}</div>
       ${e.params?.length ? `<div class="pfields">${e.params.map(field).join("")}</div>` : `<div class="hint" style="margin-top:8px">This effect has no settings.</div>`}
-      ${e.loopable ? playbackHtml("ep_playback", this.playback) : ""}
+      ${e.loopable && this.app.caps.has("gif") ? playbackHtml("ep_playback", this.playback) : ""}
       ${e.loopable && admin ? `<div class="row"><button class="sec" id="ep_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button></div>` : ""}`;
     box.querySelector("#ep_close").addEventListener("click", () => {
       this.paramsClosed = true;
@@ -349,7 +349,7 @@ class GalleryTab extends Tab {
     box.classList.remove("hide");
     const admin = this.app.isAdmin;
     box.innerHTML = `<h3>${esc(e.name)} <span class="muted" style="font-weight:400;font-size:13px">· ${esc(this.catName[e.category] || title(e.category))}${e.animated ? ` · animation, ${esc(e.frames)} frames` : " · picture"}</span></h3>
-      ${e.animated ? playbackHtml("ga_playback", this.playback) : ""}
+      ${e.animated && this.app.caps.has("gif") ? playbackHtml("ga_playback", this.playback) : ""}
       <div class="row"><button class="sec" id="ga_edit"><ha-icon icon="mdi:draw"></ha-icon>Edit in Draw</button>
         ${admin && e.animated ? `<button class="sec" id="ga_slot"><ha-icon icon="mdi:sd"></ha-icon>Store in a GIF slot</button>` : ""}</div>`;
     wireControls(box, (name, v) => {
@@ -548,7 +548,7 @@ class ImageTab extends Tab {
           <div class="field"><label>Frames at most</label><input type="number" id="im_max" min="1" max="300" value="120"></div>
           <div class="field"><label>Seconds per frame</label><div class="row" style="margin:0"><input type="number" id="im_int" min="0" max="60" step="0.05" placeholder="GIF"><span class="hint">empty = the GIF's own timing</span></div></div>
           <div class="field"><label>Repeat</label><label class="switch"><input type="checkbox" id="im_loop" checked><span></span></label></div>
-          ${playbackHtml("im_playback", "stream")}
+          ${this.app.caps.has("gif") ? playbackHtml("im_playback", "stream") : ""}
         </div>
         <div class="row"><button class="sec" id="im_reset"><ha-icon icon="mdi:restore"></ha-icon>Reset</button>
           <button class="sec" id="im_draw"><ha-icon icon="mdi:draw"></ha-icon>Edit in Draw</button>
