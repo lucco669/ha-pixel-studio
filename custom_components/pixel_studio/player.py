@@ -83,6 +83,9 @@ class PanelEngine:
         self.on_size: Callable[[int, int], None] | None = None
         # The status board for this device (status.StatusBoard), set up with the entry.
         self.board: Any = None
+        # Told what long-running thing plays now (None: nothing to bring back), so it can
+        # start again after Home Assistant restarts.
+        self.on_resume: Callable[[dict[str, Any] | None], None] | None = None
         driver.add_listener(self._link_changed)
 
     @property
@@ -382,6 +385,7 @@ class PanelEngine:
                 self._changed(state="idle", job=None, error=str(err))
                 raise
             self._changed(state="idle", job=None, origin=origin, item=name or _job_name(action), error=None)
+            self.forget()
             return self.job_serial
         repeat = duration is not None
         self._redo = lambda: self.play(action, duration=duration, job=job, origin=origin, name=name)
@@ -389,8 +393,23 @@ class PanelEngine:
         async def work() -> None:
             deadline = None if duration is None else monotonic() + duration
             await self.run_action(action, deadline, repeat=repeat)
+            # Played to its end: nothing to bring back after a restart.
+            self.forget()
 
-        return await self.start(job or _job_name(action), work, origin=origin, item=name)
+        serial = await self.start(job or _job_name(action), work, origin=origin, item=name)
+        if duration is None and origin != "schedule" and job != "status board":
+            self.remember({"action": action, "name": name, "origin": origin})
+        else:
+            self.forget()
+        return serial
+
+    def remember(self, record: dict[str, Any] | None) -> None:
+        """What to start again after a restart (None: nothing)."""
+        if self.on_resume:
+            self.on_resume(record)
+
+    def forget(self) -> None:
+        self.remember(None)
 
     async def play_playlist(self, playlist: dict[str, Any], *, origin: str = "manual") -> int:
         self._redo = lambda: self.play_playlist(playlist, origin=origin)
@@ -427,7 +446,10 @@ class PanelEngine:
                 if not loop:
                     return
 
-        return await self.start(f"playlist {playlist['name']}", work, origin=origin, item=playlist["name"])
+        serial = await self.start(f"playlist {playlist['name']}", work, origin=origin, item=playlist["name"])
+        if origin != "schedule" and playlist.get("id"):
+            self.remember({"action": {"type": "playlist", "id": playlist["id"]}, "name": playlist["name"], "origin": origin})
+        return serial
 
     async def store_gif(self, action: dict[str, Any], slot: int, name: str | None = None) -> dict[str, Any]:
         """Bake an action and store it in one of the panel's GIF slots (and show it)."""
@@ -473,6 +495,7 @@ class PanelEngine:
         await self.hass.data[DOMAIN]["library"].remember_slot(self.address, slot, None)
 
     async def turn_off(self, *, origin: str = "manual") -> int:
+        self.forget()
         await self.stop()
         self.job_serial += 1
         await self.driver.set_power(False)
@@ -558,6 +581,7 @@ class PanelEngine:
 
     async def fill(self, rgb: tuple[int, int, int], *, origin: str = "manual") -> int:
         """The whole device in one colour (the light entity's colour)."""
+        self.forget()
         frame = Canvas(self.width, self.height, rgb).to_bytes()
         self._redo = lambda: self.fill(rgb, origin=origin)
         await self.stop()

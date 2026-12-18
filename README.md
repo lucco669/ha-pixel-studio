@@ -101,6 +101,10 @@ mode) can be turned only by a panel that rotates on its own, and never mirrored.
 
 Both settings are kept with the device's entry and survive restarts.
 
+Anything that keeps playing (an effect, a picture, a playlist, the AI usage screen) starts
+again by itself after Home Assistant restarts. Stop, off, a solid colour and things that end
+by themselves are not brought back.
+
 ## Status board
 
 The *Status* tab turns a device into a status board. Each zone (each light panel or

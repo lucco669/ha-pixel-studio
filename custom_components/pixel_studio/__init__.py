@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
@@ -381,7 +382,9 @@ async def _register_services(hass: HomeAssistant) -> None:
             await engine.set_mirror(call.data["mirror"])
 
     async def stop(call: ServiceCall) -> None:
-        await engine_for(call).stop()
+        engine = engine_for(call)
+        engine.forget()
+        await engine.stop()
 
     async def show_scene(call: ServiceCall) -> None:
         await play(call, {"type": "scene", **_keep(call.data, "scene", "speed")})
@@ -442,6 +445,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     scheduler = Scheduler(hass)
     await scheduler.async_load()
     data["scheduler"] = scheduler
+    # What each device was playing, so it starts again after a restart.
+    resume_store: Store = Store(hass, 1, f"{DOMAIN}.resume")
+    data["resume_store"] = resume_store
+    data["resume"] = await resume_store.async_load() or {}
     await _register_services(hass)
     for cmd in WS_COMMANDS:
         websocket_api.async_register_command(hass, cmd)
@@ -560,10 +567,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     engine.on_settings = _store_settings
     engine.board = StatusBoard(hass, engine, entry.options.get("status_board"))
+    resume = hass.data[DOMAIN]["resume"]
+    was_playing = resume.get(address)
+
+    @callback
+    def _remember(record: dict[str, Any] | None) -> None:
+        if resume.get(address) == record:
+            return
+        if record is None:
+            resume.pop(address, None)
+        else:
+            resume[address] = record
+        hass.data[DOMAIN]["resume_store"].async_delay_save(lambda: resume, 5)
+
+    engine.on_resume = _remember
     driver.start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     engine.board.start()
+    if was_playing and not engine.board.enabled:
+        entry.async_create_background_task(hass, _resume(engine, was_playing), f"pixel_studio resume {address}")
     return True
+
+
+async def _resume(engine: PanelEngine, record: dict[str, Any]) -> None:
+    """Start again what the device was playing before Home Assistant restarted."""
+    try:
+        await engine.play(record["action"], origin=record.get("origin") or "manual", name=record.get("name"))
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("%s: could not start %s again after the restart: %s", engine.name, record.get("name") or "the last show", err)
+        engine.forget()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

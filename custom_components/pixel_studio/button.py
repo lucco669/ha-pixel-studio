@@ -22,6 +22,7 @@ class StopButton(EngineEntity, ButtonEntity):
         super().__init__(engine, "stop")
 
     async def async_press(self) -> None:
+        self.engine.forget()
         await self.engine.stop()
 
 

@@ -204,7 +204,9 @@ async def ws_play_action(hass, connection, msg):
 @websocket_api.async_response
 @_guard
 async def ws_stop(hass, connection, msg):
-    await _engine(hass, msg.get("panel")).stop()
+    engine = _engine(hass, msg.get("panel"))
+    engine.forget()
+    await engine.stop()
     return {"ok": True}
 
 
