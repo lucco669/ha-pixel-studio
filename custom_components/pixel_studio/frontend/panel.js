@@ -9,6 +9,9 @@ const { esc, LedGrid, STYLE, DURATIONS, animate, TYPE_LABELS } = ui;
 
 const ORIGIN = { page: "from Pixel Studio", manual: "by a service or automation", schedule: "by the schedule" };
 const PREF = "pixel_studio.prefs";
+// Tabs that make pictures: they need a real pixel matrix, not a handful of light zones.
+const PICTURE_TABS = new Set(["gallery", "text", "image", "draw", "clock", "home", "ai", "nowplaying", "camera"]);
+const isMatrix = ({ w, h }) => w >= 8 && h >= 8;
 const DEFAULTS = { realSpeed: true, animateTiles: true, tab: "effects", duration: "" };
 
 function prefs() {
@@ -117,9 +120,11 @@ class PixelStudioPanel extends HTMLElement {
       return cat;
     });
     this.catalogue.catch(() => {});
-    this.target = this.info.panels[0].address; // tabs read the panel's size while they are built
+    // The device picked last time, else the first one.
+    const saved = this.info.panels.find((p) => p.address === this.prefs.panel);
+    this.target = (saved || this.info.panels[0]).address; // tabs read the panel's size while they are built
     this._render();
-    this._selectPanel(this.info.panels[0].address);
+    this._selectPanel(this.target);
     this._subscribeShared();
   }
 
@@ -168,8 +173,12 @@ class PixelStudioPanel extends HTMLElement {
     const old = this.size;
     if (this.target !== address) this.snapshot = null;
     this.target = address;
+    this.savePrefs({ panel: address });
+    const sel = this.$("panelsel");
+    if (sel && sel.value !== address) sel.value = address;
     const size = this.size;
     if (this.stage && (old.w !== size.w || old.h !== size.h)) this.emit("size");
+    this._applyTabs();
     this._unsub?.then((u) => u()).catch(() => {});
     this._unsub = this._hass.connection.subscribeMessage((snap) => this._onSnapshot(snap), {
       type: "pixel_studio/subscribe",
@@ -287,12 +296,25 @@ class PixelStudioPanel extends HTMLElement {
       const pane = this.shadowRoot.querySelector(`[data-pane="${t.constructor.id}"]`);
       t.pane = pane;
     }
+    this.$("panelsel") && (this.$("panelsel").value = this.target);
     this.openTab(this.tabs[this.prefs.tab] ? this.prefs.tab : "effects");
+    this._applyTabs();
+  }
+
+  /** Show only the tabs that make sense for the selected device. */
+  _applyTabs() {
+    const bar = this.$("tabbar");
+    if (!bar) return;
+    const matrix = isMatrix(this.size);
+    bar.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("hide", !matrix && PICTURE_TABS.has(b.dataset.tab)));
+    if (!matrix && this.current && PICTURE_TABS.has(this.current.constructor.id)) this.openTab("effects");
+    this._fitTabs?.();
   }
 
   openTab(id, payload) {
     const tab = this.tabs[id];
     if (!tab) return;
+    if (!isMatrix(this.size) && PICTURE_TABS.has(id)) return this.openTab("effects", payload);
     if (this.current && this.current !== tab) this.current.hide?.();
     this.current = tab;
     this.savePrefs({ tab: id });
@@ -507,7 +529,10 @@ class PixelStudioPanel extends HTMLElement {
     this.snapshot = snap;
     const size = this.size;
     if (!this.previewing) this._showLive();
-    if (old.w !== size.w || old.h !== size.h) this.emit("size");
+    if (old.w !== size.w || old.h !== size.h) {
+      this.emit("size");
+      this._applyTabs();
+    }
     const s = snap.status || {};
     const link = snap.link || {};
     const showing = s.item || s.job;

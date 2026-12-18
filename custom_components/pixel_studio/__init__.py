@@ -31,6 +31,7 @@ from .const import (
     PANEL_URL,
     STATIC_URL,
 )
+from .drivers import DriverError, NotSupported
 from .drivers import create as create_driver
 from .fetch import fetch_image
 from .font import FONTS
@@ -404,9 +405,22 @@ async def _register_services(hass: HomeAssistant) -> None:
         "show_scene": show_scene, "music_mode": music_mode, "identify": identify,
     }
     responses = {"speed_test": SupportsResponse.ONLY, "store_gif": SupportsResponse.OPTIONAL}
+    def friendly(handler):
+        """A device that can't be reached or can't do it: a clear message, not a 500."""
+
+        async def run(call: ServiceCall):
+            try:
+                return await handler(call)
+            except NotSupported as err:
+                raise ServiceValidationError(str(err)) from err
+            except DriverError as err:
+                raise HomeAssistantError(str(err)) from err
+
+        return run
+
     for name, handler in handlers.items():
         hass.services.async_register(
-            DOMAIN, name, handler, schema=SCHEMAS[name], supports_response=responses.get(name, SupportsResponse.NONE)
+            DOMAIN, name, friendly(handler), schema=SCHEMAS[name], supports_response=responses.get(name, SupportsResponse.NONE)
         )
 
 
