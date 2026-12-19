@@ -139,6 +139,7 @@ class StatusBoard:
         self._templates: dict[str, Template] = {}
         self._kept_at = 0.0
         self._keeping = False
+        self._connected = False
 
     # ------------------------------------------------------------------ grid
     @property
@@ -168,6 +169,8 @@ class StatusBoard:
         if entities:
             self._unsubs.append(async_track_state_change_event(self.hass, list(entities), self._state_changed))
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, RECHECK))
+        self._connected = self.engine.driver.connected
+        self._unsubs.append(self.engine.driver.add_listener(self._link_changed))
         self._painted = None
         self.hass.async_create_task(self.refresh(force=True))
 
@@ -175,6 +178,14 @@ class StatusBoard:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+
+    @callback
+    def _link_changed(self) -> None:
+        """Back after a lost link or a power cut: the device may show anything, so paint again."""
+        was, self._connected = self._connected, self.engine.driver.connected
+        if self._connected and not was:
+            self._painted = None
+            self.hass.async_create_task(self.refresh())
 
     async def _keepalive(self, on: bool) -> None:
         """Renew (or cancel) the device's switch-off timer."""
