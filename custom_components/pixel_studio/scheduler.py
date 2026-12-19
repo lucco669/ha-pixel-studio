@@ -211,6 +211,11 @@ class Scheduler:
             if not self.config["enabled"]:
                 continue
             key = rule["id"] if rule else "__fallback__"
+            if engine.board is not None and engine.board.enabled and not (rule and rule.get("panel")):
+                # A status board is there to stay: only a rule made for this device may interrupt
+                # it. Noted as applied, so nothing jumps in when the board is switched off.
+                self._applied[engine.address] = {"key": key, "serial": engine.job_serial, "at": now}
+                continue
             applied = self._applied.get(engine.address)
             if applied and applied["key"] == key:
                 # Same slot. Retry only when our own job failed (e.g. panel out of reach).

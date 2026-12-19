@@ -702,7 +702,7 @@ class ScheduleTab extends Tab {
         (r, i) => `<div class="li ${r.enabled ? "" : "off"} ${this.editing === i ? "on" : ""}" data-i="${i}">
         <span class="swatch" style="background:${RULE_COLORS[i % RULE_COLORS.length]}"></span>
         ${admin ? `<label class="switch" title="Rule on/off"><input type="checkbox" data-en="${i}" ${r.enabled ? "checked" : ""}><span></span></label>` : ""}
-        <div class="grow"><div class="t">${esc(r.name)}</div><div class="d">${esc(daysLabel(r.days))} · ${esc(whenLabel(r.start))} → ${esc(whenLabel(r.end))} · ${esc(labels[i])}${r.brightness ? ` · ${r.brightness}%` : ""}</div></div>
+        <div class="grow"><div class="t">${esc(r.name)}</div><div class="d">${esc(this._deviceName(r.panel))} · ${esc(daysLabel(r.days))} · ${esc(whenLabel(r.start))} → ${esc(whenLabel(r.end))} · ${esc(labels[i])}${r.brightness ? ` · ${r.brightness}%` : ""}</div></div>
         ${
           admin
             ? `<button class="iconbtn small ghost" data-up="${i}" title="Higher priority"><ha-icon icon="mdi:chevron-up"></ha-icon></button>
@@ -742,6 +742,16 @@ class ScheduleTab extends Tab {
       }),
     );
   }
+  _deviceName(address) {
+    if (!address) return "All devices";
+    return this.app.info.panels.find((p) => p.address.toUpperCase() === address.toUpperCase())?.name || address;
+  }
+  _deviceOptions(address) {
+    const known = this.app.info.panels.map((p) => p.address);
+    const mine = known.find((a) => a.toUpperCase() === (address || "").toUpperCase()) || address || "";
+    if (mine && !known.includes(mine)) known.push(mine); // a device that is away now: keep the choice
+    return ["", ...known].map((a) => `<option value="${esc(a)}" ${a === mine ? "selected" : ""}>${esc(this._deviceName(a))}</option>`).join("");
+  }
   async _fallback() {
     const box = this.$("#sc_fb");
     box.innerHTML = (await pickerHtml(this.app, "sc_fbsel", this.draft.fallback, { allowNone: true })) +
@@ -756,7 +766,7 @@ class ScheduleTab extends Tab {
   async _edit(index) {
     const isNew = index === "new";
     const rule = isNew
-      ? { id: null, name: "", enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: "sunset", end: "23:00", action: { type: "clock", style: "big", hours_color: "white", minutes_color: "yellow" }, brightness: null }
+      ? { id: null, name: "", enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: "sunset", end: "23:00", action: { type: "clock", style: "big", hours_color: "white", minutes_color: "yellow" }, brightness: null, panel: this.app.target }
       : clone(this.draft.rules[index]);
     this.editing = index;
     this._rules();
@@ -769,6 +779,8 @@ class ScheduleTab extends Tab {
     };
     box.innerHTML = `<div class="paramsbox"><h3>${isNew ? "New rule" : "Edit rule"}</h3>
       <div class="field"><label>Name</label><input type="text" id="se_name" value="${esc(rule.name)}" placeholder="e.g. Evening tree" maxlength="80"></div>
+      <div class="field"><label>Device</label><div><select id="se_panel">${this._deviceOptions(rule.panel)}</select>
+        <div class="hint" style="margin-top:4px">"All devices" leaves a device alone while its status board is on.</div></div></div>
       <div class="field"><label>Days</label><div><div class="chips" id="se_days">${DAYS.map((d, i) => `<button class="fchip ${rule.days.includes(i) ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</div>
         <div class="row" style="margin:6px 0 0"><button class="link" data-p="all">Every day</button>·<button class="link" data-p="wd">Weekdays</button>·<button class="link" data-p="we">Weekends</button></div></div></div>
       <div class="field"><label>From</label>${timeEditor("start")}</div>
@@ -820,6 +832,7 @@ class ScheduleTab extends Tab {
       const out = {
         ...rule,
         name: box.querySelector("#se_name").value.trim(),
+        panel: box.querySelector("#se_panel").value || null,
         days: [...days].sort(),
         start: read("start"),
         end: read("end"),

@@ -129,7 +129,9 @@ if Home Assistant or Pixel Studio stops, the board goes dark after 5 minutes ins
 showing old colours. The
 board repaints when a colour changes, sends the same colours again every minute in case
 the device lost them, pauses while the device is switched off,
-and steps aside (switches itself off) when anything else starts on the device. Turn it on and off from the tab or with
+and steps aside (switches itself off) when anything else starts on the device.
+Schedule rules for all devices leave it alone; a rule made for this device shows for its time,
+then the board comes back. Turn it on and off from the tab or with
 `switch.*_status_board`, whose attributes list every zone's level and the reason.
 Colours can be changed on the tab.
 

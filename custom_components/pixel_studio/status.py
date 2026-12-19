@@ -338,7 +338,15 @@ class StatusBoard:
             self._painted = None
             return
         # Something else took the device since the last paint: step aside.
-        if self._serial is not None and self.engine.job_serial != self._serial and not force:
+        taken = self._serial is not None and self.engine.job_serial != self._serial and not force
+        if taken and self.engine.status.get("origin") == "schedule":
+            # A schedule rule made for this device: wait, and come back when its time is over.
+            self._painted = None
+            if self.engine.running:
+                await self._keepalive(False)
+                return
+            taken = False
+        if taken:
             _LOGGER.info("%s: status board off, the device now shows something else", self.engine.name)
             self.config = {**self.config, "enabled": False}
             self._store()
