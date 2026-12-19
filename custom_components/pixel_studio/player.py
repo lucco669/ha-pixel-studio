@@ -257,6 +257,18 @@ class PanelEngine:
         except Exception:  # noqa: BLE001 - job errors are reported in status
             pass
 
+    async def settled(self, timeout: float) -> bool:
+        """Wait for the running job to end. True when it ended without an error."""
+        task = self._task
+        if task is not None and not task.done():
+            await asyncio.wait({task}, timeout=timeout)
+        return not self.running and not self.status.get("error")
+
+    async def show_again(self, frame: bytes) -> None:
+        """Send a still picture again in full, in case the device lost it."""
+        self.driver.forget_picture()
+        await self.send(frame, force=True)
+
     async def start(
         self, job: str, work: Callable[[], Awaitable[None]], *, origin: str = "manual", item: str | None = None
     ) -> int:

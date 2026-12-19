@@ -163,6 +163,10 @@ class Driver:
         """1-100. Drivers without CAP_BRIGHTNESS apply it with the next picture (or re-send)."""
         self.brightness = max(1, min(100, int(level)))
 
+    @callback
+    def forget_picture(self) -> None:
+        """Send the next picture whole, even if the device should already show it."""
+
     async def keepalive(self, seconds: int) -> bool:
         """Switch off by itself unless told again within `seconds` (0 cancels).
 

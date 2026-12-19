@@ -8,9 +8,10 @@ and switches itself off when something else takes over the device.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from time import monotonic
 from datetime import timedelta
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -47,6 +48,10 @@ JOB = "status board"
 # Home Assistant stopped updating never shows old colours. Long enough for a restart.
 KEEPALIVE_S = 300
 KEEPALIVE_EVERY_S = 60
+# The same colours go out again this often, so a write the device lost never sticks.
+REPAINT_S = 60
+# How long one paint may take before it counts as failed.
+PAINT_TIMEOUT_S = 45
 
 
 def _num(v: Any) -> float | None:
@@ -140,6 +145,8 @@ class StatusBoard:
         self._kept_at = 0.0
         self._keeping = False
         self._connected = False
+        self._painted_at = 0.0
+        self._lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ grid
     @property
@@ -172,6 +179,7 @@ class StatusBoard:
         self._connected = self.engine.driver.connected
         self._unsubs.append(self.engine.driver.add_listener(self._link_changed))
         self._painted = None
+        self._serial = None
         self.hass.async_create_task(self.refresh(force=True))
 
     def stop(self) -> None:
@@ -316,6 +324,11 @@ class StatusBoard:
         return bytes(out)
 
     async def refresh(self, force: bool = False) -> None:
+        # One at a time: a paint that is still going out must not be cut short by the next check.
+        async with self._lock:
+            await self._refresh(force)
+
+    async def _refresh(self, force: bool) -> None:
         self.results = self.evaluate()
         self.engine._push(force=True)
         if not self.enabled:
@@ -334,16 +347,32 @@ class StatusBoard:
             await self._keepalive(False)
             self.engine._push(force=True)
             return
+        if not self.engine.driver.available:
+            # Painted as soon as the device is back.
+            self._painted = None
+            return
         levels = [c["level"] for c in self.results]
-        if not force and levels == self._painted:
+        frame = self.frame(levels)
+        same = levels == self._painted
+        if same and not force and monotonic() - self._painted_at < REPAINT_S:
             await self._keepalive(True)
             return
         try:
-            self._serial = await self.engine.show_frames(
-                [self.frame(levels)], [1000], self.engine.width, self.engine.height, job=JOB, name="Status board"
-            )
+            if not same or force:
+                self._painted = None
+                self._serial = serial = await self.engine.show_frames(
+                    [frame], [1000], self.engine.width, self.engine.height, job=JOB, name="Status board"
+                )
+                if not await self.engine.settled(PAINT_TIMEOUT_S):
+                    _LOGGER.debug("%s: status board paint failed, trying again", self.engine.name)
+                    return
+                if self.engine.job_serial != serial:
+                    return  # something else took the device meanwhile
+                self._kept_at = 0.0
+            if not self.engine.running:
+                await self.engine.show_again(frame)
             self._painted = levels
-            self._kept_at = 0.0
+            self._painted_at = monotonic()
             await self._keepalive(True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("%s: status board could not paint: %s", self.engine.name, err)

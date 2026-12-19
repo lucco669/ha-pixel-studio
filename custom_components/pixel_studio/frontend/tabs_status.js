@@ -222,7 +222,8 @@ export class StatusTab extends Tab {
         src === "entity"
           ? `<div class="st-row"><span>Entity</span><input type="text" list="st_ents" data-k="entity" value="${esc(c.entity)}" placeholder="sensor.something"></div>
              <div class="st-row"><span>Attribute</span><input type="text" list="st_attrs" data-k="attribute" value="${esc(c.attribute)}" placeholder="optional: leave empty for the state"></div>
-             <div class="st-row"><span>No data after</span><input type="number" min="0" data-k="stale_minutes" value="${esc(c.stale_minutes ?? "")}" placeholder="optional"> min of silence</div>`
+             <div class="st-row"><span>No data after</span><input type="number" min="0" data-k="stale_minutes" value="${esc(c.stale_minutes ?? "")}" placeholder="optional"> min of silence</div>
+             <p class="hint">Only for sensors that report all the time. One that reports only when it changes, such as a connection or a problem sensor, would look dead while it is fine.</p>`
           : `<textarea data-k="template" placeholder="{{ states('sensor.x') }}">${esc(c.template)}</textarea>`
       }
       <div class="st-row"><span>Rule</span><select data-k="rule">${RULES.map(([v, l]) => `<option value="${v}" ${c.rule === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>

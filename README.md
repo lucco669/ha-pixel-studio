@@ -121,11 +121,14 @@ or one of its attributes, or a template, and judges it by one of three rules:
 - **States**: which states mean an error or a warning, or which ones alone are OK.
 - **Template level**: a template that already says `ok`, `warn`, `err` or `none`.
 
-An entity that stays silent longer than a set number of minutes counts as no data. Devices
+An entity that stays silent longer than a set number of minutes counts as no data.
+Use that only for sensors that report all the time: one that reports only on a change would
+look dead while it is fine. Devices
 with a switch-off timer (the Wi-Fi light panels and bars) get it renewed every minute, so
 if Home Assistant or Pixel Studio stops, the board goes dark after 5 minutes instead of
 showing old colours. The
-board repaints only when a colour changes, pauses while the device is switched off,
+board repaints when a colour changes, sends the same colours again every minute in case
+the device lost them, pauses while the device is switched off,
 and steps aside (switches itself off) when anything else starts on the device. Turn it on and off from the tab or with
 `switch.*_status_board`, whose attributes list every zone's level and the reason.
 Colours can be changed on the tab.

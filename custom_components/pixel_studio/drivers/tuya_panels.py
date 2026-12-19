@@ -341,6 +341,10 @@ class TuyaPanelsDriver(Driver):
             for start in range(0, len(panels), MAX_LIST):
                 await self._paint(hsv, sorted(panels[start : start + MAX_LIST]))
 
+    @callback
+    def forget_picture(self) -> None:
+        self._unknown()
+
     async def keepalive(self, seconds: int) -> bool:
         try:
             await self.link.set_dps({DP_COUNTDOWN: max(0, int(seconds))})
